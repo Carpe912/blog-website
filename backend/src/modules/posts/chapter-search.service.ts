@@ -21,7 +21,7 @@ type Entry = {
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
-const GENERIC_HEADING = /^(?:前言|引言|导言|小结|总结|结语|参考资料|参考文献|延伸阅读|扩展阅读|相关阅读|练习题|练习|自测|读完这篇你能带走什么|阅读本文能够学到什么|带着这些问题阅读|summary|conclusion|references|further reading)[。！!：:？?]*$/i;
+const GENERIC_HEADING = /^(?:前言|引言|导言|小结|总结|结语|参考资料|参考文献|延伸阅读|扩展阅读|相关阅读|练习题|练习|自测|读完这篇(?:文章)?你能带走什么|阅读本文能够学到什么|带着(?:这些|以下|下列)问题阅读(?:本文|这篇文章)?|summary|conclusion|references|further reading)[。！!：:？?]*$/i;
 const CONTEXTUAL_HEADING = /^(?:常见问题|faq)[。！!：:？?]*$/i;
 
 function headingName(text: string): string {

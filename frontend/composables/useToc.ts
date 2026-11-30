@@ -8,13 +8,10 @@
  * - headings：从 HTML 字符串解析出的 h1/h2/h3 标题列表（SSR 安全）
  * - activeId：当前滚动到的标题 id（客户端 IntersectionObserver 驱动）
  */
-export const DEFAULT_TOC_WIDTH = 408
+import { readArticleHeadings, type ArticleHeading } from '../../backend/src/modules/posts/article-headings'
 
-export interface TocHeading {
-  id: string
-  text: string
-  level: 1 | 2 | 3
-}
+export const DEFAULT_TOC_WIDTH = 408
+export type TocHeading = ArticleHeading
 
 /**
  * h1 是否值得进目录。
@@ -36,20 +33,8 @@ export function useToc(
   articleRef: Ref<HTMLElement | null>,
 ) {
   // ── 从 HTML 字符串解析标题（SSR 安全，无需 DOM）──────────────────────────
-  const headings = computed<TocHeading[]>(() => {
-    const result: TocHeading[] = []
-    const regex = /<h([123])[^>]*\sid="([^"]+)"[^>]*>([\s\S]*?)<\/h\1>/gi
-    let match: RegExpExecArray | null
-    // eslint-disable-next-line no-cond-assign
-    while ((match = regex.exec(contentHtml.value)) !== null) {
-      const level = parseInt(match[1]) as 1 | 2 | 3
-      // 去掉内联 HTML 标签（如 <code>）
-      const text = match[3].replace(/<[^>]+>/g, '').trim()
-      if (level === 1 && !isTocHeading1(text)) continue
-      result.push({ level, id: match[2], text })
-    }
-    return result
-  })
+  const headings = computed(() => readArticleHeadings(contentHtml.value)
+    .filter(({ level, text }) => level !== 1 || isTocHeading1(text)))
 
   // ── 当前高亮的标题 id（客户端专用）──────────────────────────────────────
   const activeId = ref('')

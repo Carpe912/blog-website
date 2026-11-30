@@ -54,10 +54,14 @@ export class EmbeddingService {
     return Boolean(this.apiKey);
   }
 
+  get cacheNamespace(): string {
+    return JSON.stringify([this.baseURL, this.model, this.dimensions]);
+  }
+
   /**
    * 批量取向量；任何一条失败就整体返回 null，让调用方降级
    */
-  async embedMany(texts: string[]): Promise<(number[] | null)[]> {
+  async embedMany(texts: string[], timeout = TIMEOUT_MS): Promise<(number[] | null)[]> {
     if (!this.apiKey || texts.length === 0) return texts.map(() => null);
 
     const result: (number[] | null)[] = new Array(texts.length).fill(null);
@@ -73,7 +77,7 @@ export class EmbeddingService {
     for (let i = 0; i < pending.length; i += BATCH_SIZE) {
       const batch = pending.slice(i, i + BATCH_SIZE);
       try {
-        const vectors = await this.request(batch.map((b) => b.text));
+        const vectors = await this.request(batch.map((b) => b.text), timeout);
         batch.forEach((item, j) => {
           const vec = vectors[j];
           if (!vec) return;
@@ -89,9 +93,9 @@ export class EmbeddingService {
     return result;
   }
 
-  private async request(inputs: string[]): Promise<number[][]> {
+  private async request(inputs: string[], timeout: number): Promise<number[][]> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const res = await fetch(`${this.baseURL.replace(/\/$/, '')}/embeddings`, {
         method: 'POST',

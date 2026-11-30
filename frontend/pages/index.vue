@@ -49,36 +49,52 @@ const allPosts = computed<ArchivePost[]>(() => {
 
 const articleGroups = computed(() => indexArticleGroups(allPosts.value))
 
-// 搜索：走接口的语义搜索，能按「概念」找文章（如搜 cordis 会带出讲 Cordis 的几篇）
 const searchQuery = useState('blog-search', () => '')
-const searchResults = ref<ArchivePost[] | null>(null)
+const query = computed(() => searchQuery.value.trim())
+const searchResults = ref<ArchivePost[]>([])
+const searchTotal = ref(0)
+const searchPage = ref(0)
 const searching = ref(false)
+const searchFailed = ref(false)
+const SEARCH_PAGE_SIZE = 20
+const hasMoreSearchResults = computed(() => searchPage.value * SEARCH_PAGE_SIZE < searchTotal.value)
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let searchRequest = 0
 
 function queueSearch() {
   if (searchTimer) clearTimeout(searchTimer)
   const request = ++searchRequest
-  const q = searchQuery.value.trim()
-  searchResults.value = null
-  if (!q) {
+  searchResults.value = []
+  searchTotal.value = 0
+  searchPage.value = 0
+  searchFailed.value = false
+  searching.value = Boolean(query.value)
+  if (query.value) searchTimer = setTimeout(() => loadSearchPage(1, request), 250)
+}
+
+async function loadSearchPage(page: number, request = searchRequest) {
+  const postIds = taggedPosts.value?.map(post => post.id)
+  if (postIds?.length === 0) {
     searching.value = false
     return
   }
   searching.value = true
-  searchTimer = setTimeout(async () => {
-    try {
-      const posts = await postsApi.search(q, 20)
-      if (request === searchRequest) searchResults.value = posts
-    } catch {
-      if (request === searchRequest) searchResults.value = []
-    } finally {
-      if (request === searchRequest) searching.value = false
-    }
-  }, 250)
+  searchFailed.value = false
+  try {
+    const { posts, total } = await postsApi.search(query.value, SEARCH_PAGE_SIZE, page, postIds)
+    if (request !== searchRequest) return
+    const previous = page === 1 ? [] : searchResults.value
+    const displayedIds = new Set(previous.map(post => post.id))
+    searchResults.value = [...previous, ...posts.filter(post => !displayedIds.has(post.id))]
+    searchTotal.value = total
+    searchPage.value = page
+  } catch {
+    if (request === searchRequest) searchFailed.value = true
+  } finally {
+    if (request === searchRequest) searching.value = false
+  }
 }
 
-watch(searchQuery, queueSearch)
 onMounted(queueSearch)
 onUnmounted(() => {
   if (searchTimer) clearTimeout(searchTimer)
@@ -151,22 +167,16 @@ watch(tagFilters, (filters, _, onCleanup) => {
 
 watch([allTags, activeTags], measureTagRows, { flush: 'post' })
 
-const filteredPosts = computed(() => {
-  // 搜索结果不带 tags，按 id 从全量列表补齐，保证标签筛选对搜索结果同样生效
-  const tagsById = new Map(allPosts.value.map(p => [p.id, p.tags ?? []]))
-  const source = searchResults.value
-    ? searchResults.value.map(post => ({ ...post, tags: post.tags?.length ? post.tags : tagsById.get(post.id) ?? [] }))
-    : allPosts.value
-  // 多选按「任一命中」取并集；一个都没选时不过滤，等同于全部
-  if (activeTags.value.length === 0) return source
-  return source.filter(p =>
+const taggedPosts = computed(() => {
+  if (activeTags.value.length === 0) return null
+  return allPosts.value.filter(p =>
     p.tags?.some(t => activeTags.value.includes(t.name)),
   )
 })
+const filteredPosts = computed(() => taggedPosts.value ?? allPosts.value)
+watch([query, taggedPosts], queueSearch)
 
 const openCatalog = shallowRef<{ group: ArticleGroup; currentSlug?: string } | null>(null)
-// 学习路线弹窗：按依赖顺序排的 95 篇，数据在 utils/learningPath.ts
-const openLearningPath = ref(false)
 
 function openArticleCatalog(slug: string, groupKey: string) {
   const group = articleGroups.value.byKey.get(groupKey)
@@ -192,6 +202,15 @@ interface ArchiveSection {
   // 整组都没有专题/序号时就不渲染对应列，避免留出整列空白
   hasTopic: boolean
   hasPosition: boolean
+}
+
+function archiveRow(post: ArchivePost): ArchiveRow {
+  const positions = articleGroups.value.positions.get(post.slug) ?? []
+  return {
+    post,
+    position: positions.find(position => position.kind === 'series'),
+    topic: positions.find(position => position.kind === 'topic'),
+  }
 }
 
 // 系列之间的顺序可以手动拖拽调整，顺序记在 cookie 里（独立文章组不参与，固定最后）
@@ -246,8 +265,8 @@ function endSectionDrag() {
 const sections = computed<ArchiveSection[]>(() => {
   const map = new Map<string, ArchiveSection>()
   for (const post of filteredPosts.value) {
-    const positions = articleGroups.value.positions.get(post.slug) ?? []
-    const series = positions.find(position => position.kind === 'series')
+    const row = archiveRow(post)
+    const series = row.position
     const key = series?.groupKey ?? UNSECTIONED_KEY
     let section = map.get(key)
     if (!section) {
@@ -262,11 +281,7 @@ const sections = computed<ArchiveSection[]>(() => {
       }
       map.set(key, section)
     }
-    section.rows.push({
-      post,
-      position: series,
-      topic: positions.find(position => position.kind === 'topic'),
-    })
+    section.rows.push(row)
     section.latest = Math.max(section.latest, Date.parse(post.createdAt) || 0)
   }
 
@@ -289,6 +304,20 @@ const sections = computed<ArchiveSection[]>(() => {
     if (bi !== undefined) return 1
     return b.latest - a.latest
   })
+})
+
+const displayedSections = computed<ArchiveSection[]>(() => {
+  if (!query.value) return sections.value
+  const rows = searchResults.value.map(archiveRow)
+  if (rows.length === 0) return []
+  return [{
+    key: 'search-results',
+    title: '搜索结果',
+    rows,
+    latest: 0,
+    hasTopic: rows.some(row => Boolean(row.topic)),
+    hasPosition: rows.some(row => Boolean(row.position)),
+  }]
 })
 
 // 折叠状态按分组 key 记录，默认全部展开
@@ -323,8 +352,11 @@ function removeTag(name: string) {
 }
 
 const statusText = computed(() => {
-  if (searching.value) return '搜索中…'
-  if (searchQuery.value.trim()) return `${filteredPosts.value.length} 篇匹配`
+  if (query.value) {
+    if (!searchPage.value && searching.value) return '搜索中…'
+    if (!searchPage.value && searchFailed.value) return '搜索失败'
+    return `${searchTotal.value} 篇匹配`
+  }
   if (activeTags.value.length) return `${filteredPosts.value.length} 篇`
   return `${allPosts.value.length} 篇文章`
 })
@@ -376,16 +408,9 @@ function formatDate(date: string) {
             />
           </label>
           <button
+            v-if="!query && sections.length > 1"
             type="button"
             class="ml-auto flex min-h-[2.625rem] shrink-0 items-center rounded-md border border-[var(--reader-line)] px-3 text-sm text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-ink)]"
-            @click="openLearningPath = true"
-          >
-            学习路线
-          </button>
-          <button
-            v-if="sections.length > 1"
-            type="button"
-            class="flex min-h-[2.625rem] shrink-0 items-center rounded-md border border-[var(--reader-line)] px-3 text-sm text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-ink)]"
             :title="allCollapsed ? '展开所有分组' : '折叠所有分组后可拖动调整系列顺序'"
             @click="toggleAllSections"
           >
@@ -464,9 +489,9 @@ function formatDate(date: string) {
         </div>
       </div>
 
-      <div v-if="sections.length" class="mt-5 space-y-7">
+      <div v-if="displayedSections.length" class="mt-5 space-y-7">
         <section
-          v-for="section in sections"
+          v-for="section in displayedSections"
           :key="section.key"
           class="archive-section"
           :class="[
@@ -476,7 +501,7 @@ function formatDate(date: string) {
           @dragover="dragSectionOver($event, section.key)"
           @drop.prevent="dropSection(section.key)"
         >
-          <header class="archive-section-head flex items-start gap-3 pb-3">
+          <header v-if="!query" class="archive-section-head flex items-start gap-3 pb-3">
             <button
               type="button"
               class="group/head flex min-w-0 max-w-full items-start gap-2 text-left"
@@ -545,6 +570,13 @@ function formatDate(date: string) {
                     <span class="line-clamp-3">{{ row.post.title }}</span>
                   </NuxtLink>
                 </h2>
+                <NuxtLink
+                  v-if="row.post.matchedHeading"
+                  :to="{ path: `/blog/${row.post.slug}`, hash: `#${row.post.matchedHeading.id}` }"
+                  class="relative z-10 mt-2 break-words text-sm text-[var(--reader-accent)] hover:underline"
+                >
+                  命中章节 · {{ row.post.matchedHeading.text }}
+                </NuxtLink>
                 <div v-if="row.topic || row.post.tags?.length" class="mt-auto pt-4">
                   <div v-if="row.topic" role="group" aria-label="文章归属" class="card-placement">
                     <button
@@ -591,6 +623,13 @@ function formatDate(date: string) {
                   >
                     {{ row.post.title }}
                   </NuxtLink>
+                  <NuxtLink
+                    v-if="row.post.matchedHeading"
+                    :to="{ path: `/blog/${row.post.slug}`, hash: `#${row.post.matchedHeading.id}` }"
+                    class="relative z-10 mt-1 inline-block max-w-full break-words text-sm text-[var(--reader-accent)] hover:underline"
+                  >
+                    命中章节 · {{ row.post.matchedHeading.text }}
+                  </NuxtLink>
                   <span class="mt-1 flex flex-wrap items-center gap-x-3 text-xs tabular-nums text-[var(--reader-muted)] sm:hidden">
                     <time :datetime="row.post.createdAt">{{ formatDate(row.post.createdAt) }}</time>
                     <span>{{ row.post.readingTime ?? 1 }} 分钟</span>
@@ -617,9 +656,19 @@ function formatDate(date: string) {
         </section>
       </div>
 
-      <p v-else class="border-b border-[var(--reader-line)] py-16 text-center text-sm text-[var(--reader-muted)]">
-        {{ error ? '文章暂时无法加载' : searchQuery.trim() ? '没有找到匹配的文章' : activeTags.length ? '所选标签下暂无文章' : '暂无文章' }}
+      <p v-else-if="!searching && !searchFailed" class="border-b border-[var(--reader-line)] py-16 text-center text-sm text-[var(--reader-muted)]">
+        {{ error && !query ? '文章暂时无法加载' : query ? '没有找到匹配的文章' : activeTags.length ? '所选标签下暂无文章' : '暂无文章' }}
       </p>
+      <div v-if="query && (searchFailed || hasMoreSearchResults)" class="mt-6 text-center">
+        <button
+          type="button"
+          class="min-h-10 rounded-md border border-[var(--reader-line)] px-4 text-sm text-[var(--reader-muted)] hover:text-[var(--reader-ink)] disabled:opacity-60"
+          :disabled="searching"
+          @click="loadSearchPage(searchPage + 1)"
+        >
+          {{ searching ? '加载中…' : searchFailed ? '重试搜索' : '加载更多' }}
+        </button>
+      </div>
     </section>
     <ArticleGroupDialog
       v-if="openCatalog"
@@ -627,7 +676,6 @@ function formatDate(date: string) {
       :current-slug="openCatalog.currentSlug"
       @close="openCatalog = null"
     />
-    <LearningPathDialog v-if="openLearningPath" @close="openLearningPath = false" />
   </div>
 </template>
 

@@ -1,4 +1,6 @@
-import { Injectable, Logger, NotFoundException, ConflictException } from '@nestjs/common';
+import {
+  Injectable, Logger, NotFoundException, ConflictException, OnApplicationBootstrap, OnModuleDestroy,
+} from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AiService } from './ai.service';
@@ -8,6 +10,7 @@ import { UpdatePostDto } from './dto/update-post.dto';
 import { QueryPostDto } from './dto/query-post.dto';
 import { TAG_RULES } from './tag-vocabulary';
 import { inferLegacyCatalog, normalizeMemberships, readCatalogHeader, type ArticleCatalog } from './article-catalog';
+import { ChapterSearchService } from './chapter-search.service';
 
 function catalogFields(memberships: ArticleCatalog[]) {
   return {
@@ -83,14 +86,22 @@ const TOPIC_STOP_WORDS = new Set([
  * 「cordis相关的文章」→「cordis」
  */
 function normalizeQuery(raw: string): string {
-  return (raw ?? '')
+  return normalizeSearchText(raw)
     .trim()
-    .replace(/[?？!！。.]/g, '')
-    .replace(/(相关|有关|类似|关于)?的?(文章|内容|博客|东西|资料)?$/g, '')
+    .replace(/[?!.。]+$/, '')
+    .replace(/(?:\s*(?:相关|有关|类似)\s*的?\s*(?:文章|内容|博客|东西|资料)?|\s*的\s*(?:文章|内容|博客|东西|资料))$/, '')
     .replace(/^(搜索|搜|查找|找|查)(一下|下)?/g, '')
-    .replace(/^(关于|有关|类似|跟|和)\s*/g, '')
+    .replace(/^\s*(关于|有关|类似|跟|和)\s*/g, '')
     .trim();
 }
+
+function normalizeSearchText(raw: string): string {
+  return String(raw ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
+}
+
+// 宽泛主题可以跨系列检索。协议名只匹配标题，避免正文偶尔提到 HTTP 就被召回。
+const NETWORK_QUERIES = new Set(['网络', '计算机网络', 'network', 'networking', 'computer networking']);
+const NETWORK_TITLE_TERMS = /\b(?:https?|tls|dns|tcp|udp|quic|websocket|cors|nginx)\b|网络|域名解析|反向代理|负载均衡|web\s*通信/;
 
 /** 标签名归一化：去 #、多余空格和标点 */
 function normalizeTagName(raw: string): string {
@@ -190,13 +201,23 @@ const POST_SELECT = {
 const POST_LIST_SELECT = POST_SELECT;
 
 @Injectable()
-export class PostsService {
+export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(PostsService.name);
+  private chapterRefresh?: NodeJS.Timeout;
   constructor(
     private readonly prisma: PrismaService,
     private readonly ai: AiService,
     private readonly embedding: EmbeddingService,
+    private readonly chapterSearch: ChapterSearchService,
   ) {}
+
+  onApplicationBootstrap() {
+    this.scheduleChapterRefresh();
+  }
+
+  onModuleDestroy() {
+    if (this.chapterRefresh) clearTimeout(this.chapterRefresh);
+  }
 
   async findAll(query: QueryPostDto) {
     const { page = 1, limit = 10, search, published } = query;
@@ -238,86 +259,57 @@ export class PostsService {
     return this.formatPost(post);
   }
 
-  // ── 语义搜索：搜「cordis」这类概念，而不只是字面包含 ─────────────────────
-  //
-  // 收严后的口径（宁缺毋滥），放行条件满足其一即可：
-  //   a. 标题里有这个词（最确定）
-  //   b. 命中该文的 AI 关键词，且该词不是"泛词" —— 泛词指出现在超过 25% 文章里的术语
-  //      （如 Cordis 这种全站都在提的概念，光靠关键词命中说明不了主题）
-  //      非泛词还要求语义相似度 >= 0.4，或查询本身是长短语（如 "Tool Result Pruner"）
-  //   c. 摘要里有这个词，且语义相似度 >= 0.45
-  //   d. 语义相似度 >= 0.62（没写这个词，但确实在讲同一件事）
-  // 只在正文里擦边提到的、语义分数不够的，一律不返回。
-  async searchByQuery(rawQuery: string, limit = 12, postIds?: ReadonlySet<number>) {
+  async searchByQuery(rawQuery: string, limit = 12, postIds?: ReadonlySet<number>, page = 1) {
     const query = normalizeQuery(rawQuery);
-    if (!query) return { data: [], meta: { total: 0, query: '', semantic: false } };
+    if (!query || postIds?.size === 0) {
+      return { data: [], meta: { total: 0, page, limit, query, semantic: false } };
+    }
 
     const corpus = await this.getCorpus();
-    const q = query.toLowerCase();
-    const total = corpus.length || 1;
-    // 查询本身是长短语时，关键词命中就足够有说服力（"Tool Result Pruner" 这类）
-    const isPhraseQuery = /\s/.test(q) && q.length >= 8;
-
-    // 关键词的文档频率：用于识别"全站都在提"的泛词
-    const kwDf = new Map<string, number>();
-    for (const p of corpus) {
-      const seen = new Set(((p.aiKeywords ?? []) as string[]).map((k) => String(k).toLowerCase()));
-      for (const k of seen) kwDf.set(k, (kwDf.get(k) ?? 0) + 1);
-    }
-    const kwIsGeneric = (kwDf.get(q) ?? 0) / total > 0.25;
-
     const candidates = postIds ? corpus.filter((post) => postIds.has(post.id)) : corpus;
-    const matches = candidates.map((p) => {
-      const inTitle = String(p.title ?? '').toLowerCase().includes(q);
-      const inExcerpt = String(p.excerpt ?? '').toLowerCase().includes(q);
-      const inBody = plainText(p.content).toLowerCase().includes(q);
-      const inKeywords = ((p.aiKeywords ?? []) as string[]).some((k) => {
-        const kw = String(k).toLowerCase();
-        return kw === q || kw.includes(q) || (kw.length >= 4 && q.includes(kw));
-      });
-      return { post: p, inTitle, inExcerpt, inBody, inKeywords };
+    const matchesQuery = (value: string) => normalizeSearchText(value).includes(query);
+    const isNetworkQuery = NETWORK_QUERIES.has(query);
+    const matches = candidates.map((post) => {
+      const title = normalizeSearchText(post.title);
+      const memberships: ArticleCatalog[] = Array.isArray(post.memberships) && post.memberships.length
+        ? [post, ...post.memberships]
+        : [post, inferLegacyCatalog(post.slug, readCatalogHeader(post.content ?? ''))];
+      const inTopic = memberships.some(({ topic }) => matchesQuery(topic));
+      const heading = query.length >= 2 ? this.chapterSearch.findHeading(post.id, matchesQuery) : undefined;
+      let lexical = 0;
+      if (title.includes(query)) lexical = inTopic ? 1.1 : 1;
+      else if (inTopic) lexical = 0.9;
+      else if (heading) lexical = 0.82;
+      else if (isNetworkQuery && NETWORK_TITLE_TERMS.test(title)) lexical = 0.8;
+      else if (memberships.some(({ series }) => matchesQuery(series))) lexical = 0.75;
+      else if (post.tags.some(({ tag }) => matchesQuery(tag.name))) lexical = 0.7;
+      else if (post.aiKeywords.some(matchesQuery)) lexical = 0.65;
+      return { post, lexical, heading, inExcerpt: matchesQuery(post.excerpt) };
     });
 
-    // 语义分：向量不可用时全部为 0，只靠字面/关键词命中
-    let vectors: (number[] | null)[] = [];
-    let queryVec: number[] | null = null;
-    if (this.embedding.enabled && candidates.length > 0) {
-      const texts = candidates.map(
-        (p) => `${p.title}\n${p.excerpt ?? ''}\n${plainText(p.content).slice(0, 3000)}`,
-      );
-      const all = await this.embedding.embedMany([query, ...texts]);
-      queryVec = all[0];
-      vectors = all.slice(1);
-    }
+    const { matches: semantic, available } = await this.chapterSearch.rank(query, candidates);
 
-    const scored = matches.map((item, i) => {
-      const cos = queryVec && vectors[i] ? cosineSimilarity(queryVec, vectors[i]!) : 0;
+    // 字面和目录命中可独立返回。向量用于补召回及同类结果排序。
+    const ranked = matches.map(({ post, lexical, heading, inExcerpt }) => {
+      const bestSection = semantic.get(post.id);
+      const cos = bestSection?.score ?? 0;
+      let score = 0;
+      if (lexical) score = lexical + Math.max(cos, 0) * 0.09;
+      else if (inExcerpt && (!isNetworkQuery || cos >= 0.45)) score = 0.55;
+      else if (cos >= 0.62) score = cos * 0.5;
+      const matchedHeading = heading ?? (cos >= 0.62 ? bestSection?.heading : undefined);
+      return { post, score, matchedHeading };
+    })
+      .filter(({ score }) => score > 0)
+      .sort((a, b) => b.score - a.score || b.post.id - a.post.id);
 
-      const kwPass =
-        item.inKeywords && !kwIsGeneric && (cos >= 0.4 || isPhraseQuery);
-
-      const passed =
-        item.inTitle ||
-        kwPass ||
-        (item.inExcerpt && cos >= 0.45) ||
-        cos >= 0.62;
-
-      // 命中位置越"显眼"，加分越多
-      const boost = item.inTitle ? 0.3 : kwPass ? 0.2 : item.inExcerpt ? 0.12 : item.inBody ? 0.05 : 0;
-      return { post: item.post, cos, passed, score: cos + boost };
-    });
-
-    const kept = scored
-      .filter((s) => s.passed)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
-
+    const start = (page - 1) * limit;
     return {
-      data: kept.map((s) => {
-        const { content, aiKeywords, ...rest } = s.post as any;
-        return { ...this.formatPost(rest), score: Number(s.score.toFixed(3)) };
+      data: ranked.slice(start, start + limit).map(({ post, score, matchedHeading }) => {
+        const { aiKeywords, ...rest } = post;
+        return { ...this.formatPost(rest, false), score: Number(score.toFixed(3)), matchedHeading };
       }),
-      meta: { total: kept.length, query, semantic: Boolean(queryVec) },
+      meta: { total: ranked.length, page, limit, query, semantic: available },
     };
   }
 
@@ -824,6 +816,7 @@ export class PostsService {
 
   // ── 私有：全站文章语料（带 5 分钟缓存，写操作后立即失效）─────────────────
   private corpusCache: { at: number; posts: any[] } | null = null;
+  private corpusVersion = 0;
   private static readonly CORPUS_TTL = 5 * 60 * 1000;
 
   private async getCorpus(): Promise<any[]> {
@@ -832,6 +825,7 @@ export class PostsService {
       return this.corpusCache.posts;
     }
 
+    const version = this.corpusVersion;
     const baseSelect = {
       id: true,
       title: true,
@@ -842,6 +836,7 @@ export class PostsService {
       excerpt: true,
       content: true,
       createdAt: true,
+      tags: POST_SELECT.tags,
     };
 
     let rows: any[];
@@ -858,13 +853,26 @@ export class PostsService {
       });
     }
 
+    if (version !== this.corpusVersion) return this.getCorpus();
     const posts = rows.map((r) => ({ ...r, aiKeywords: r.aiKeywords ?? [] }));
+    this.chapterSearch.prepare(posts);
     this.corpusCache = { at: now, posts };
     return posts;
   }
 
   private invalidateCorpusCache() {
+    this.corpusVersion++;
     this.corpusCache = null;
+    this.scheduleChapterRefresh();
+  }
+
+  private scheduleChapterRefresh() {
+    if (!this.embedding.enabled || this.chapterRefresh) return;
+    this.chapterRefresh = setTimeout(() => {
+      this.chapterRefresh = undefined;
+      void this.getCorpus().catch(error => this.logger.warn('无法读取章节索引所需的文章：' + error.message));
+    }, 250);
+    this.chapterRefresh.unref();
   }
 
   // ── 私有：slug 生成与校验 ─────────────────────────────────────────────────

@@ -46,14 +46,18 @@ export class PostsController {
     @Query('q') q: string,
     @Query('limit') limit?: string,
     @Query('postIds') postIds?: string,
+    @Query('page') page?: string,
   ) {
     const scope = postIds === undefined
       ? undefined
       : new Set(String(postIds).split(',', 1000).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0));
+    const size = Number(limit);
+    const pageNumber = Number(page);
     return this.postsService.searchByQuery(
       q ?? '',
-      Math.min(Number(limit) || 20, 50),
+      Number.isSafeInteger(size) && size > 0 ? Math.min(size, 50) : 20,
       scope,
+      Number.isSafeInteger(pageNumber) && pageNumber > 0 ? pageNumber : 1,
     );
   }
 

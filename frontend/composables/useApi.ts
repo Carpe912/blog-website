@@ -1,3 +1,5 @@
+import type { ArchivePost } from '~/utils/articleSeries'
+
 function getBaseUrl() {
   // useRuntimeConfig 在 composable 中可用
   try {
@@ -25,12 +27,11 @@ export const usePostsApi = () => ({
   list: (params?: Record<string, any>) =>
     apiFetch<any>('/posts?' + new URLSearchParams(params).toString()),
   get: (id: number) => apiFetch<any>(`/posts/${id}`),
-  // 搜索接口返回 { data, meta }，这里直接摊平成数组交给页面
-  search: async (q: string, limit = 20, postIds?: number[]) => {
-    const params = new URLSearchParams({ q, limit: String(limit) })
+  search: async (q: string, limit: number, page: number, postIds?: number[]) => {
+    const params = new URLSearchParams({ q, limit: String(limit), page: String(page) })
     if (postIds) params.set('postIds', postIds.join(','))
-    const res = await apiFetch<any>(`/posts/search?${params}`)
-    return (Array.isArray(res) ? res : res?.data ?? []) as any[]
+    const res = await apiFetch<{ data: ArchivePost[]; meta: { total: number } }>(`/posts/search?${params}`)
+    return { posts: res.data, total: res.meta.total }
   },
   getBySlug: (slug: string) => apiFetch<any>(`/posts/slug/${slug}`),
   getAdjacentBySlug: (slug: string) =>

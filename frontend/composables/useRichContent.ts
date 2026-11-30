@@ -11,6 +11,7 @@ import dockerfile from 'highlight.js/lib/languages/dockerfile'
 import http from 'highlight.js/lib/languages/http'
 import latex from 'highlight.js/lib/languages/latex'
 import nginx from 'highlight.js/lib/languages/nginx'
+import { addArticleHeadingIds, slugifyHeading } from '../../backend/src/modules/posts/article-headings'
 
 hljs.registerLanguage('dockerfile', dockerfile)
 hljs.registerLanguage('http', http)
@@ -87,17 +88,6 @@ function highlightCode(raw: string, lang: string): string {
 }
 
 export function useRichContent() {
-  function slugify(text: string): string {
-    return text
-      .toLowerCase()
-      .trim()
-      .replace(/\s+/g, '-')
-      .replace(/[^\w\u4e00-\u9fa5-]/g, '')
-      .replace(/-+/g, '-')
-      .replace(/^-|-$/g, '')
-      .slice(0, 80)
-  }
-
   /** 提取纯文本，用于阅读时长、摘要兜底 */
   function toPlainText(html: string): string {
     return html
@@ -113,7 +103,7 @@ export function useRichContent() {
     if (!html) return ''
 
     // 1. 代码块：语法高亮 + wrapper + 语言标记
-    let out = html.replace(
+    const out = html.replace(
       /<pre([^>]*)>\s*<code([^>]*)>([\s\S]*?)<\/code>\s*<\/pre>/gi,
       (_m, _preAttrs, codeAttrs, body) => {
         const langMatch = String(codeAttrs).match(/language-([\w-]+)/i)
@@ -127,19 +117,8 @@ export function useRichContent() {
       },
     )
 
-    // 2. 标题：补 id（已存在则跳过）
-    out = out.replace(
-      /<h([1-3])([^>]*)>([\s\S]*?)<\/h\1>/gi,
-      (match, level, attrs, inner) => {
-        if (/\sid=/.test(attrs)) return match
-        const text = String(inner).replace(/<[^>]+>/g, '').trim()
-        const id = slugify(text) || `heading-${level}`
-        return `<h${level} id="${id}"${attrs}>${inner}</h${level}>`
-      },
-    )
-
-    return out
+    return addArticleHeadingIds(out)
   }
 
-  return { render, toPlainText, slugify }
+  return { render, toPlainText, slugify: slugifyHeading }
 }

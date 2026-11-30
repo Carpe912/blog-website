@@ -58,6 +58,7 @@ const searching = ref(false)
 const searchFailed = ref(false)
 const SEARCH_PAGE_SIZE = 20
 const hasMoreSearchResults = computed(() => searchPage.value * SEARCH_PAGE_SIZE < searchTotal.value)
+const searchSentinel = ref<HTMLElement | null>(null)
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let searchRequest = 0
 
@@ -94,6 +95,24 @@ async function loadSearchPage(page: number, request = searchRequest) {
     if (request === searchRequest) searching.value = false
   }
 }
+
+watch(searchSentinel, (element, _, onCleanup) => {
+  if (!element) return
+  const request = searchRequest
+  // 加载失败后，等读者再次滚动到这里再重试，避免连续发请求。
+  let canLoad = !searchFailed.value
+  const observer = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) {
+      canLoad = true
+      return
+    }
+    if (!canLoad || searching.value || request !== searchRequest) return
+    observer.disconnect()
+    void loadSearchPage(searchPage.value + 1, request)
+  }, { rootMargin: '0px 0px 300px' })
+  observer.observe(element)
+  onCleanup(() => observer.disconnect())
+}, { flush: 'post' })
 
 onMounted(queueSearch)
 onUnmounted(() => {
@@ -659,16 +678,16 @@ function formatDate(date: string) {
       <p v-else-if="!searching && !searchFailed" class="border-b border-[var(--reader-line)] py-16 text-center text-sm text-[var(--reader-muted)]">
         {{ error && !query ? '文章暂时无法加载' : query ? '没有找到匹配的文章' : activeTags.length ? '所选标签下暂无文章' : '暂无文章' }}
       </p>
-      <div v-if="query && (searchFailed || hasMoreSearchResults)" class="mt-6 text-center">
-        <button
-          type="button"
-          class="min-h-10 rounded-md border border-[var(--reader-line)] px-4 text-sm text-[var(--reader-muted)] hover:text-[var(--reader-ink)] disabled:opacity-60"
-          :disabled="searching"
-          @click="loadSearchPage(searchPage + 1)"
-        >
-          {{ searching ? '加载中…' : searchFailed ? '重试搜索' : '加载更多' }}
-        </button>
-      </div>
+      <p
+        v-if="query && (searchFailed || (searching && searchPage > 0))"
+        role="status"
+        class="mt-6 text-center text-sm text-[var(--reader-muted)]"
+      >
+        <template v-if="!searchFailed">正在加载更多结果…</template>
+        <template v-else-if="searchPage > 0">后续结果加载失败，向上滚动后再回来重试</template>
+        <template v-else>搜索暂时不可用，请稍后重试</template>
+      </p>
+      <div v-if="query && hasMoreSearchResults && !searching" ref="searchSentinel" class="h-px" aria-hidden="true" />
     </section>
     <ArticleGroupDialog
       v-if="openCatalog"

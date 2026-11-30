@@ -21,7 +21,13 @@ type Entry = {
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
-const GENERIC_HEADING = /^(?:前言|引言|导言|小结|总结|结语|参考资料|参考文献|延伸阅读|扩展阅读|相关阅读|练习题|练习|自测|读完这篇(?:文章)?你能带走什么|阅读本文能够学到什么|带着(?:这些|以下|下列)问题阅读(?:本文|这篇文章)?|summary|conclusion|references|further reading)[。！!：:？?]*$/i;
+const GENERIC_HEADINGS = new Set([
+  '前言', '引言', '导言', '小结', '总结', '结语',
+  '参考资料', '参考文献', '延伸阅读', '扩展阅读', '相关阅读', '参考资料与延伸阅读', '系列导航',
+  '练习题', '练习', '自测', '进阶思考', '问题回顾与参考答案', '阅读本文能够学到什么',
+  'summary', 'conclusion', 'references', 'further reading',
+]);
+const READING_PROMPT = /^(?:读完这篇(?:文章)?你能带走什么|带着(?:这些|以下|下列)问题阅读(?:本文|这篇文章)?)$/;
 const CONTEXTUAL_HEADING = /^(?:常见问题|faq)[。！!：:？?]*$/i;
 
 function headingName(text: string): string {
@@ -33,9 +39,11 @@ function makeSections({ title, content }: Source): Section[] {
   const ancestors: string[] = [];
   for (const { id, text, level } of readArticleHeadings(content)) {
     const name = headingName(text);
+    const label = name.toLowerCase().replace(/[。！!：:？?]+$/, '');
     ancestors.length = level - 1;
     const meaningful = /[\p{L}\p{N}]/u.test(name)
-      && !GENERIC_HEADING.test(name)
+      && !GENERIC_HEADINGS.has(label)
+      && !READING_PROMPT.test(label)
       && (!CONTEXTUAL_HEADING.test(name) || ancestors.some(Boolean));
     if (meaningful && level > 1) {
       const path = [...new Set([title.trim(), ...ancestors.filter(Boolean), name])];

@@ -414,8 +414,8 @@ function formatDate(date: string) {
           </template>
         </div>
         <div class="flex w-full max-w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
-          <label class="archive-search flex w-full items-center gap-2 rounded-md border border-[var(--reader-line)] bg-[var(--reader-surface)] px-3 text-[var(--reader-muted)] sm:w-56">
-            <svg aria-hidden="true" class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <label class="archive-search flex w-full items-center gap-2 rounded-md border border-[var(--reader-line)] bg-[var(--reader-surface)] px-3.5 text-[var(--reader-muted)] sm:w-72 lg:w-80">
+            <svg aria-hidden="true" class="size-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
               <path d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
             </svg>
             <input
@@ -423,7 +423,7 @@ function formatDate(date: string) {
               type="search"
               aria-label="搜索文章"
               placeholder="搜索文章"
-              class="min-h-10 min-w-0 flex-1 rounded-sm bg-transparent text-sm text-[var(--reader-ink)] placeholder:text-[var(--reader-muted)]"
+              class="min-h-12 min-w-0 flex-1 rounded-sm bg-transparent text-base text-[var(--reader-ink)] placeholder:text-[var(--reader-muted)]"
             />
           </label>
           <button

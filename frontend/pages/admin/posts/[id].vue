@@ -36,7 +36,8 @@
 definePageMeta({ layout: false, middleware: 'admin', pageTransition: false })
 
 const route = useRoute()
-const postsApi = usePostsApi()
+const token = useCookie<string | null>('admin_token')
+const postsApi = usePostsApi(() => token.value)
 const saving = ref(false)
 const savedTip = ref(false)
 const post = ref<any>(null)

@@ -30,8 +30,8 @@ useSeoMeta({
   ogDescription: config.public.siteDescription,
 })
 
-const { data: postsData, error } = await useAsyncData('all-posts', () =>
-  postsApi.list({ published: 'true', limit: 1000 }),
+const { data: postsData, error } = await useAsyncData('listed-posts', () =>
+  postsApi.list({ published: 'true', listed: 'true', limit: 1000 }),
   {
     // 从详情页返回首页时复用已加载的列表，避免每次都重新拉全量数据
     getCachedData: key => useNuxtApp().payload.data[key] ?? useNuxtApp().static.data[key],
@@ -82,7 +82,7 @@ async function loadSearchPage(page: number, request = searchRequest) {
   searching.value = true
   searchFailed.value = false
   try {
-    const { posts, total } = await postsApi.search(query.value, SEARCH_PAGE_SIZE, page, postIds)
+    const { posts, total } = await postsApi.search(query.value, SEARCH_PAGE_SIZE, page, postIds, true)
     if (request !== searchRequest) return
     const previous = page === 1 ? [] : searchResults.value
     const displayedIds = new Set(previous.map(post => post.id))
@@ -563,6 +563,13 @@ function formatDate(date: string) {
                     <span class="line-clamp-3">{{ row.post.title }}</span>
                   </NuxtLink>
                 </h2>
+                <PostAssociationButton
+                  v-if="row.post.associatedCount"
+                  :post-id="row.post.id"
+                  :count="row.post.associatedCount"
+                  :title="row.post.title"
+                  class="mt-1 self-start"
+                />
                 <NuxtLink
                   v-if="row.post.matchedHeading"
                   :to="{ path: `/blog/${row.post.slug}`, hash: `#${row.post.matchedHeading.id}` }"
@@ -616,6 +623,13 @@ function formatDate(date: string) {
                   >
                     {{ row.post.title }}
                   </NuxtLink>
+                  <PostAssociationButton
+                    v-if="row.post.associatedCount"
+                    :post-id="row.post.id"
+                    :count="row.post.associatedCount"
+                    :title="row.post.title"
+                    class="mr-3"
+                  />
                   <NuxtLink
                     v-if="row.post.matchedHeading"
                     :to="{ path: `/blog/${row.post.slug}`, hash: `#${row.post.matchedHeading.id}` }"

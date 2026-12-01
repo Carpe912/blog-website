@@ -1,7 +1,7 @@
 import {
-  Injectable, Logger, NotFoundException, ConflictException, OnApplicationBootstrap, OnModuleDestroy,
+  BadRequestException, Injectable, Logger, NotFoundException, ConflictException, OnApplicationBootstrap, OnModuleDestroy,
 } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AiService } from './ai.service';
 import { EmbeddingService, cosineSimilarity } from './embedding.service';
@@ -188,10 +188,13 @@ const POST_SELECT = {
   topic: true,
   memberships: true,
   published: true,
+  listed: true,
   publishedAt: true,
   createdAt: true,
   updatedAt: true,
   tags: { select: { tag: { select: { id: true, name: true, slug: true } } } },
+  outgoingLinks: { where: { target: { published: true } }, select: { targetId: true } },
+  incomingLinks: { where: { source: { published: true } }, select: { sourceId: true } },
 } as const;
 
 /**
@@ -199,6 +202,32 @@ const POST_SELECT = {
  * 但响应里会由 formatPost 剔除，避免全量列表把 8MB 正文传给前端。
  */
 const POST_LIST_SELECT = POST_SELECT;
+
+function linkedIds(post: {
+  outgoingLinks?: { targetId: number }[];
+  incomingLinks?: { sourceId: number }[];
+}) {
+  return new Set([
+    ...(post.outgoingLinks ?? []).map(link => link.targetId),
+    ...(post.incomingLinks ?? []).map(link => link.sourceId),
+  ]);
+}
+
+function createLinks(ids: number[]) {
+  return [...new Set(ids)].map(id => ({ target: { connect: { id } } }));
+}
+
+async function writeWithLinks<T>(write: PromiseLike<T>, hasLinks: boolean) {
+  try {
+    return await write;
+  } catch (error) {
+    if (hasLinks && error instanceof Prisma.PrismaClientKnownRequestError
+      && ['P2003', 'P2004', 'P2025'].includes(error.code)) {
+      throw new BadRequestException('关联文章不存在，或与当前文章相同，请重新选择');
+    }
+    throw error;
+  }
+}
 
 @Injectable()
 export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -220,7 +249,7 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   async findAll(query: QueryPostDto) {
-    const { page = 1, limit = 10, search, published } = query;
+    const { page = 1, limit = 10, search, published, listed } = query;
     const skip = (page - 1) * limit;
 
     const where: any = {};
@@ -232,6 +261,7 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
       ];
     }
     if (published !== undefined) where.published = published;
+    if (listed !== undefined) where.listed = listed;
 
     const [total, items] = await Promise.all([
       this.prisma.post.count({ where }),
@@ -259,14 +289,14 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     return this.formatPost(post);
   }
 
-  async searchByQuery(rawQuery: string, limit = 12, postIds?: ReadonlySet<number>, page = 1) {
+  async searchByQuery(rawQuery: string, limit = 12, postIds?: ReadonlySet<number>, page = 1, listedOnly = false) {
     const query = normalizeQuery(rawQuery);
     if (!query || postIds?.size === 0) {
       return { data: [], meta: { total: 0, page, limit, query, semantic: false } };
     }
 
     const corpus = await this.getCorpus();
-    const candidates = postIds ? corpus.filter((post) => postIds.has(post.id)) : corpus;
+    const candidates = corpus.filter(post => (!postIds || postIds.has(post.id)) && (!listedOnly || post.listed));
     const matchesQuery = (value: string) => normalizeSearchText(value).includes(query);
     const isNetworkQuery = NETWORK_QUERIES.has(query);
     const matches = candidates.map((post) => {
@@ -322,6 +352,39 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     return this.formatPost(post);
   }
 
+  findAssociations(id: number) {
+    return this.prisma.post.findMany({
+      where: {
+        published: true,
+        OR: [
+          { incomingLinks: { some: { source: { id, published: true } } } },
+          { outgoingLinks: { some: { target: { id, published: true } } } },
+        ],
+      },
+      orderBy: [{ listed: 'asc' }, { createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, title: true, slug: true, listed: true },
+    });
+  }
+
+  findAssociationOptions() {
+    return this.prisma.post.findMany({
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, title: true, slug: true, series: true, published: true },
+    });
+  }
+
+  async findAssociationSettings(id: number) {
+    const post = await this.prisma.post.findUnique({
+      where: { id },
+      select: {
+        listed: true,
+        outgoingLinks: { select: { target: { select: { id: true, title: true, slug: true, series: true, published: true } } } },
+      },
+    });
+    if (!post) throw new NotFoundException(`文章 #${id} 不存在`);
+    return { listed: post.listed, articles: post.outgoingLinks.map(link => link.target) };
+  }
+
   async create(dto: CreatePostDto) {
     const slug = await this.resolveSlug(dto.slug);
     const published = dto.published ?? false;
@@ -337,7 +400,7 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
       this.proposeTags(dto.title, dto.content),
     ]);
 
-    const created = await this.prisma.post.create({
+    const created = await writeWithLinks(this.prisma.post.create({
       data: {
         title: dto.title,
         slug,
@@ -345,10 +408,12 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
         excerpt,
         ...catalogFields(memberships),
         published,
+        listed: dto.listed,
         publishedAt: published ? new Date() : null,
+        ...(dto.associatedPostIds?.length ? { outgoingLinks: { create: createLinks(dto.associatedPostIds) } } : {}),
       },
       select: POST_SELECT,
-    });
+    }), Boolean(dto.associatedPostIds?.length));
 
     // 标签在响应前写入：接口一返回，文章就带标签，调用方无需传参
     if (tagNames.length > 0) {
@@ -370,7 +435,8 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   async update(id: number, dto: UpdatePostDto) {
     const current: any = await this.findOne(id);
-    const { published, excerpt, slug, memberships, series, topic, ...postData } = dto;
+    const { published, excerpt, slug, memberships, series, topic, associatedPostIds, ...postData } = dto;
+    if (associatedPostIds?.includes(id)) throw new BadRequestException('不能关联当前文章');
 
     if (slug && slug !== current.slug) {
       const conflict = await this.prisma.post.findFirst({
@@ -407,10 +473,13 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
       excerpt: nextExcerpt,
       ...(published !== undefined ? { published } : {}),
       ...(publishedAt !== undefined ? { publishedAt } : {}),
+      ...(associatedPostIds === undefined ? {} : {
+        outgoingLinks: { deleteMany: {}, create: createLinks(associatedPostIds) },
+      }),
     };
     if (memberships === undefined && (series !== undefined || topic !== undefined)) {
       // 兼容旧接口的局部更新，读取第一项时锁定行，保留已保存的其他归属。
-      await this.prisma.$transaction(async tx => {
+      await writeWithLinks(this.prisma.$transaction(async tx => {
         const [row] = await tx.$queryRaw<{ memberships: ArticleCatalog[] }[]>`
           SELECT "memberships" FROM "Post" WHERE "id" = ${id} FOR UPDATE
         `;
@@ -421,12 +490,12 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
           topic: topic === undefined ? first?.topic : topic,
         }, ...rest]);
         await tx.post.update({ where: { id }, data: { ...data, ...catalogFields(next) } });
-      });
+      }), Boolean(associatedPostIds?.length));
     } else {
-      await this.prisma.post.update({
+      await writeWithLinks(this.prisma.post.update({
         where: { id },
         data: memberships === undefined ? data : { ...data, ...catalogFields(normalizeMemberships(memberships)) },
-      });
+      }), Boolean(associatedPostIds?.length));
     }
 
     const updated: any = await this.findOne(id);
@@ -682,12 +751,12 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
 
     const [prev, next] = await Promise.all([
       this.prisma.post.findFirst({
-        where: { published: true, createdAt: { lt: post.createdAt } },
+        where: { published: true, listed: true, createdAt: { lt: post.createdAt } },
         orderBy: { createdAt: 'desc' },
         select: { title: true, slug: true },
       }),
       this.prisma.post.findFirst({
-        where: { published: true, createdAt: { gt: post.createdAt } },
+        where: { published: true, listed: true, createdAt: { gt: post.createdAt } },
         orderBy: { createdAt: 'asc' },
         select: { title: true, slug: true },
       }),
@@ -712,7 +781,8 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     const current = corpus.find((p) => p.slug === slug);
     if (!current) throw new NotFoundException(`文章 "${slug}" 不存在`);
 
-    const others = corpus.filter((p) => p.id !== current.id);
+    const associated = linkedIds(current);
+    const others = corpus.filter(p => p.id !== current.id && p.listed && !associated.has(p.id));
     if (others.length === 0) return [];
 
     const total = corpus.length;
@@ -836,7 +906,10 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
       excerpt: true,
       content: true,
       createdAt: true,
+      listed: true,
       tags: POST_SELECT.tags,
+      outgoingLinks: POST_SELECT.outgoingLinks,
+      incomingLinks: POST_SELECT.incomingLinks,
     };
 
     let rows: any[];
@@ -1076,13 +1149,15 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     const tags = Array.isArray(post.tags)
       ? post.tags.map((item: any) => item.tag).filter(Boolean)
       : [];
-    if (withContent) return { ...post, tags, readingTime };
+    const { outgoingLinks, incomingLinks, ...article } = post;
+    const associatedCount = linkedIds({ outgoingLinks, incomingLinks }).size;
+    if (withContent) return { ...article, tags, readingTime, associatedCount };
     // 列表接口不传正文：单篇几十 KB，全量一百多篇会有 8MB。
     // 有旧文章没录 memberships，用正文头部的目录信息补一次，避免前端丢掉归属。
-    const { content, ...rest } = post;
+    const { content, ...rest } = article;
     const memberships = Array.isArray(post.memberships) && post.memberships.length
       ? post.memberships
       : normalizeMemberships([inferLegacyCatalog(post.slug, readCatalogHeader(content ?? ''))]);
-    return { ...rest, memberships, tags, readingTime };
+    return { ...rest, memberships, tags, readingTime, associatedCount };
   }
 }

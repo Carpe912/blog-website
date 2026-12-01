@@ -7,7 +7,8 @@
 <script setup lang="ts">
 definePageMeta({ layout: false, middleware: 'admin', pageTransition: false })
 
-const postsApi = usePostsApi()
+const token = useCookie<string | null>('admin_token')
+const postsApi = usePostsApi(() => token.value)
 const router = useRouter()
 const saving = ref(false)
 

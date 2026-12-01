@@ -31,11 +31,24 @@ model Post {
   memberships Json      @default("[]")
   aiKeywords  String[]  @default([])
   published   Boolean   @default(false)
+  listed      Boolean   @default(true)
   publishedAt DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   tags        PostTag[]
   annotations PostAnnotation[]
+  outgoingLinks PostLink[] @relation("PostLinkSource")
+  incomingLinks PostLink[] @relation("PostLinkTarget")
+}
+
+model PostLink {
+  sourceId Int
+  targetId Int
+  source   Post @relation("PostLinkSource", fields: [sourceId], references: [id], onDelete: Cascade)
+  target   Post @relation("PostLinkTarget", fields: [targetId], references: [id], onDelete: Cascade)
+
+  @@id([sourceId, targetId])
+  @@index([targetId])
 }
 
 model PostAnnotation {

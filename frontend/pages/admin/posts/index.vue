@@ -114,6 +114,7 @@
               >
                 {{ post.published ? '已发布' : '草稿' }}
               </span>
+              <span v-if="post.listed === false">首页隐藏</span>
               <span>{{ formatDate(post.createdAt) }}</span>
               <span class="text-slate-300 dark:text-ink-600">·</span>
               <span>{{ post.readingTime ?? 1 }} 分钟</span>

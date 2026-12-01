@@ -22,4 +22,9 @@ export class QueryPostDto {
   @Transform(({ value }) => value === 'true')
   @IsBoolean()
   published?: boolean;
+
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' ? true : value === 'false' ? false : value)
+  @IsBoolean()
+  listed?: boolean;
 }

@@ -6,11 +6,16 @@ import {
   Delete,
   Param,
   Body,
+  Header,
   Query,
+  Req,
+  UseGuards,
   ParseIntPipe,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import type { Request } from 'express';
+import { AdminGuard, requireAdminSession } from '../../common/guards/admin.guard';
 import { PostsService } from './posts.service';
 import { CreatePostDto } from './dto/create-post.dto';
 import { UpdatePostDto } from './dto/update-post.dto';
@@ -47,6 +52,7 @@ export class PostsController {
     @Query('limit') limit?: string,
     @Query('postIds') postIds?: string,
     @Query('page') page?: string,
+    @Query('listed') listed?: string,
   ) {
     const scope = postIds === undefined
       ? undefined
@@ -58,7 +64,27 @@ export class PostsController {
       Number.isSafeInteger(size) && size > 0 ? Math.min(size, 50) : 20,
       scope,
       Number.isSafeInteger(pageNumber) && pageNumber > 0 ? pageNumber : 1,
+      listed === 'true',
     );
+  }
+
+  @Get('association-options')
+  @UseGuards(AdminGuard)
+  @Header('Cache-Control', 'private, no-store')
+  associationOptions() {
+    return this.postsService.findAssociationOptions();
+  }
+
+  @Get(':id/association-settings')
+  @UseGuards(AdminGuard)
+  @Header('Cache-Control', 'private, no-store')
+  associationSettings(@Param('id', ParseIntPipe) id: number) {
+    return this.postsService.findAssociationSettings(id);
+  }
+
+  @Get(':id/associations')
+  associations(@Param('id', ParseIntPipe) id: number) {
+    return this.postsService.findAssociations(id);
   }
 
   @Get(':id')
@@ -67,12 +93,14 @@ export class PostsController {
   }
 
   @Post()
-  create(@Body() dto: CreatePostDto) {
+  create(@Body() dto: CreatePostDto, @Req() request: Request) {
+    if (dto.listed !== undefined || dto.associatedPostIds !== undefined) requireAdminSession(request);
     return this.postsService.create(dto);
   }
 
   @Patch(':id')
-  update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdatePostDto) {
+  update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdatePostDto, @Req() request: Request) {
+    if (dto.listed !== undefined || dto.associatedPostIds !== undefined) requireAdminSession(request);
     return this.postsService.update(id, dto);
   }
 

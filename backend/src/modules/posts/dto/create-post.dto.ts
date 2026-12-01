@@ -4,10 +4,13 @@ import {
   IsObject,
   IsString,
   IsNotEmpty,
+  IsInt,
   IsOptional,
   IsBoolean,
   Matches,
   MaxLength,
+  Min,
+  Max,
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
@@ -62,4 +65,15 @@ export class CreatePostDto extends PostMembershipDto {
   @IsOptional()
   @IsBoolean()
   published?: boolean;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean()
+  listed?: boolean;
+
+  @ValidateIf((_, value) => value !== undefined)
+  @IsArray()
+  @IsInt({ each: true })
+  @Min(1, { each: true })
+  @Max(2_147_483_647, { each: true })
+  associatedPostIds?: number[];
 }

@@ -17,6 +17,7 @@ export interface ArchivePost {
   readingTime?: number | null
   tags?: { id: number; name: string }[]
   matchedHeading?: { id: string; text: string }
+  associatedCount?: number
 }
 
 interface Chapter {

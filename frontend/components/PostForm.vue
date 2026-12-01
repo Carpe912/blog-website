@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { CATALOG_NAME_MAX_LENGTH, normalizeMemberships } from '../../backend/src/modules/posts/article-catalog'
+import type { PostAssociationOption } from '~/composables/useApi'
 
 /**
  * PostForm — 沉浸式写作界面
@@ -19,7 +20,40 @@ const form = reactive({
   title: '',
   content: '',
   published: false,
+  listed: props.initial?.listed ?? true,
 })
+
+const token = useCookie<string | null>('admin_token')
+const associationsApi = usePostAssociationsApi(() => token.value)
+const associated = ref<PostAssociationOption[]>([])
+const originalAssociationIds = shallowRef<number[]>([])
+const associationIds = computed(() => associated.value.map(article => article.id))
+const associationsChanged = computed(() => associationIds.value.length !== originalAssociationIds.value.length
+  || associationIds.value.some(id => !originalAssociationIds.value.includes(id)))
+const associationsLoading = ref(Boolean(props.initial?.id))
+const associationsFailed = ref(false)
+let settingsRequest = 0
+
+async function loadAssociations() {
+  const id = props.initial?.id
+  if (!id) return
+  const version = ++settingsRequest
+  associationsLoading.value = true
+  associationsFailed.value = false
+  try {
+    const settings = await associationsApi.settings(id)
+    if (version !== settingsRequest) return
+    associated.value = settings.articles
+    originalAssociationIds.value = settings.articles.map(article => article.id)
+  } catch {
+    if (version === settingsRequest) associationsFailed.value = true
+  } finally {
+    if (version === settingsRequest) associationsLoading.value = false
+  }
+}
+
+onMounted(loadAssociations)
+watch(() => props.initial, () => void loadAssociations())
 
 const originalMemberships = computed(() => normalizeMemberships(props.initial?.memberships ?? [{
   series: props.initial?.series,
@@ -71,11 +105,14 @@ const plainText = computed(() =>
 
 const canSubmit = computed(() => form.title.trim().length > 0 && plainText.value.length > 0)
 const isDirty = computed(() => {
-  if (!props.initial) return Boolean(form.title.trim() || plainText.value || membershipsChanged.value)
+  if (!props.initial) return Boolean(form.title.trim() || plainText.value || membershipsChanged.value
+    || associationsChanged.value || !form.listed)
   return (
     form.title !== (props.initial.title ?? '') ||
     form.content !== (props.initial.content ?? '') ||
     membershipsChanged.value ||
+    associationsChanged.value ||
+    form.listed !== (props.initial.listed ?? true) ||
     form.published !== (props.initial.published ?? false)
   )
 })
@@ -91,6 +128,8 @@ function save(published: boolean) {
     title: form.title.trim(),
     content: form.content,
     ...(membershipsChanged.value ? { memberships: memberships.value } : {}),
+    ...(associationsChanged.value ? { associatedPostIds: associationIds.value } : {}),
+    ...(form.listed !== (props.initial?.listed ?? true) ? { listed: form.listed } : {}),
     published,
   })
 }
@@ -198,6 +237,26 @@ const router = useRouter()
           <button type="button" class="btn-ghost justify-self-end" :aria-label="`移除第 ${index + 1} 项归属`" @click="membershipRows.splice(index, 1)">移除</button>
         </div>
         <button type="button" class="btn-ghost" @click="addMembership">添加归属</button>
+      </fieldset>
+
+      <div class="mt-5">
+        <label class="flex min-h-9 items-center gap-2 text-sm text-slate-700 dark:text-ink-200">
+          <input v-model="form.listed" type="checkbox" class="size-4 rounded border-slate-300 accent-slate-900 dark:accent-ink-100" />
+          在首页列表显示
+        </label>
+        <p v-if="!form.listed" class="text-xs text-slate-500 dark:text-ink-400">
+          发布后可从关联文章或直接链接打开。
+        </p>
+      </div>
+
+      <fieldset class="mt-4 min-w-0 space-y-3">
+        <legend class="text-xs font-medium text-slate-600 dark:text-ink-300">关联文章</legend>
+        <p v-if="associationsLoading" role="status" class="text-sm text-slate-500 dark:text-ink-400">正在读取关联文章…</p>
+        <div v-else-if="associationsFailed" class="flex flex-wrap items-center gap-2 text-sm">
+          <p role="status" class="text-slate-600 dark:text-ink-300">暂时无法读取关联设置，请确认已登录。</p>
+          <button type="button" class="btn-ghost" @click="loadAssociations">重试</button>
+        </div>
+        <PostAssociationPicker v-else v-model="associated" :exclude-id="initial?.id" />
       </fieldset>
 
       <!-- 正文 -->

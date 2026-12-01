@@ -79,9 +79,17 @@ function relatedDate(date: string) {
           <NuxtLink to="/" class="inline-flex min-h-10 items-center gap-2 text-sm font-medium text-[var(--reader-accent)] hover:underline">
             <span aria-hidden="true">←</span> 全部文章
           </NuxtLink>
-          <ClientOnly>
-            <ArticleAnnotations :post-id="post.id" :article="articleRef" :article-html="renderedContent" :return-path="route.path" />
-          </ClientOnly>
+          <div class="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+            <PostAssociationButton
+              v-if="post.associatedCount"
+              :post-id="post.id"
+              :count="post.associatedCount"
+              :title="post.title"
+            />
+            <ClientOnly>
+              <ArticleAnnotations :post-id="post.id" :article="articleRef" :article-html="renderedContent" :return-path="route.path" />
+            </ClientOnly>
+          </div>
         </div>
         <h1 class="reader-display mt-4 text-[clamp(1.5rem,1.125rem+1.75vw,2.125rem)] font-bold leading-[1.23]">
           {{ post.title }}

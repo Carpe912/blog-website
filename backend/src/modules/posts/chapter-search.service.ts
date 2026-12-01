@@ -10,7 +10,7 @@ import { EmbeddingService } from './embedding.service';
 
 type Source = { id: number; title: string; content: string };
 export type SearchHeading = { id: string; text: string };
-type Passage = { heading?: SearchHeading; input: string; text: string };
+type Passage = { heading?: SearchHeading; input: string; text: string; supportsSearch: boolean };
 type Entry = {
   source: Source;
   headings: SearchHeading[];
@@ -31,6 +31,7 @@ const GENERIC_HEADINGS = new Set([
 ]);
 const READING_PROMPT = /^(?:读完这篇(?:文章)?你能带走什么|带着(?:这些|以下|下列)问题阅读(?:本文|这篇文章)?)$/;
 const CONTEXTUAL_HEADING = /^(?:常见问题|faq)[。！!：:？?]*$/i;
+const SUPPORTING_MATERIAL = /^(?:(?:(?:全|本|当前|文章)\s*)?(?:(?:系列|专题|文章)\s*)?(?:导航|目录)(?:[\s：:（(]|$)|阅读本文能够学到什么$|参考(?:资料|文献)|(?:延伸|扩展|相关)阅读|references\b|further reading\b)/i;
 const BODY_BLOCKS = [
   'address', 'article', 'aside', 'blockquote', 'br', 'caption', 'dd', 'div', 'dl', 'dt',
   'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr',
@@ -87,15 +88,17 @@ function indexArticle({ content }: Source) {
   const headings: SearchHeading[] = [];
   const passages: Passage[] = [];
   const ancestors: string[] = [];
+  const supportingMaterial: boolean[] = [];
   const seen = new Set<string>();
   let bodyStart = 0;
   let heading: SearchHeading | undefined;
+  let supportsSearch = true;
   const append = (end: number) => {
     for (const input of passageTexts(content.slice(bodyStart, end))) {
       const text = normalizeSearchText(input).trim();
       if (!text || seen.has(text)) continue;
       seen.add(text);
-      passages.push({ heading, input, text });
+      passages.push({ heading, input, text, supportsSearch });
     }
   };
   for (const { id, text, level, start, bodyStart: nextStart } of readArticleHeadings(content)) {
@@ -104,12 +107,15 @@ function indexArticle({ content }: Source) {
     const name = headingName(text);
     const label = name.toLowerCase().replace(/[。！!：:？?]+$/, '');
     ancestors.length = level - 1;
+    supportingMaterial.length = level - 1;
+    supportsSearch = !supportingMaterial.some(Boolean) && !READING_PROMPT.test(label) && !SUPPORTING_MATERIAL.test(label);
+    supportingMaterial.push(!supportsSearch);
     const meaningful = /[\p{L}\p{N}]/u.test(name)
       && !GENERIC_HEADINGS.has(label)
       && !READING_PROMPT.test(label)
       && (!CONTEXTUAL_HEADING.test(name) || ancestors.some(Boolean));
     heading = level > 1 ? { id, text } : undefined;
-    if (meaningful && heading) headings.push(heading);
+    if (meaningful && heading && supportsSearch) headings.push(heading);
     ancestors.push(meaningful ? name : '');
   }
   append(content.length);
@@ -190,6 +196,7 @@ export class ChapterSearchService implements OnModuleDestroy {
       const scores: number[] = [];
       for (let i = 0; i < entry.passages.length; i++) {
         const passage = entry.passages[i];
+        if (!passage.supportsSearch) continue;
         const vector = entry.vectors[i];
         const cos = queryVector && vector ? similarity(queryVector, vector) : 0;
         bestSimilarity = Math.max(bestSimilarity, cos);

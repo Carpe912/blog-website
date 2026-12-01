@@ -74,7 +74,7 @@ function queueSearch() {
 }
 
 async function loadSearchPage(page: number, request = searchRequest) {
-  const postIds = taggedPosts.value?.map(post => post.id)
+  const postIds = scopedPosts.value?.map(post => post.id)
   if (postIds?.length === 0) {
     searching.value = false
     return
@@ -120,9 +120,28 @@ onUnmounted(() => {
   searchRequest += 1
 })
 
-// ── 标签筛选（多选，空选 = 全部）─────────────────────────────────────────
-// 标签随文章接口一起返回，直接按全量列表聚合，无需额外请求
+const UNSECTIONED_KEY = 'unsectioned'
+const INDEPENDENT_LABEL = '独立文章'
+const activeSeries = useState<string[]>('blog-archive-series', () => [])
 const activeTags = useState<string[]>('blog-tags', () => [])
+const selectedSeries = computed(() => new Set(activeSeries.value))
+const seriesBySlug = computed(() => new Map(Array.from(articleGroups.value.positions, ([slug, positions]) =>
+  [slug, positions.filter(position => position.kind === 'series')] as const,
+)))
+
+const seriesOptions = computed(() => {
+  const counts = new Map<string, number>()
+  for (const post of allPosts.value) {
+    const series = seriesBySlug.value.get(post.slug)
+    const keys = series?.length ? series.map(position => position.groupKey) : [UNSECTIONED_KEY]
+    for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return Array.from(counts, ([value, count]) => ({
+    value,
+    label: articleGroups.value.byKey.get(value)?.title ?? INDEPENDENT_LABEL,
+    count,
+  })).sort((a, b) => compareSeriesOrder(a.value, b.value))
+})
 
 const allTags = computed(() => {
   const map = new Map<string, number>()
@@ -132,68 +151,33 @@ const allTags = computed(() => {
     }
   }
   return [...map.entries()]
-    .map(([name, count]) => ({ name, count }))
+    .map(([value, count]) => ({ value, label: `#${value}`, count }))
     // 按使用次数倒序；同频时按字符串码点排序。
     // 不能用 localeCompare：Node 与浏览器的中文排序规则不同，会导致 SSR 与客户端渲染顺序不一致
-    .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0))
 })
 
-const tagFilters = ref<HTMLElement | null>(null)
-const tagsExpanded = ref(false)
-const compactTagCount = ref<number | null>(null)
-const hasMoreTags = computed(() =>
-  compactTagCount.value !== null && compactTagCount.value < allTags.value.length,
-)
+const selectedFilters = computed(() => [
+  ...seriesOptions.value.filter(({ value }) => selectedSeries.value.has(value))
+    .map(({ value, label }) => ({ key: value, label, remove: () => toggleSeries(value) })),
+  ...activeTags.value.map(name => ({ key: `tag:${name}`, label: `#${name}`, remove: () => removeTag(name) })),
+])
 
-function measureTagRows() {
-  const filters = tagFilters.value
-  if (!filters) return
-
-  // 收起时只隐藏超出的按钮，保留尺寸供窗口缩放后重新测量。
-  const buttons = Array.from(filters.children)
-  const toggleWidth = buttons.pop()!.getBoundingClientRect().width
-  const availableWidth = filters.getBoundingClientRect().width
-  const gap = Number.parseFloat(getComputedStyle(filters).columnGap)
-  let row = 1
-  let rowWidth = 0
-  let lastCompactIndex = 0
-
-  for (const [index, button] of buttons.entries()) {
-    const width = button.getBoundingClientRect().width
-    if (rowWidth && rowWidth + gap + width > availableWidth) {
-      row += 1
-      rowWidth = 0
-    }
-    if (row > 2) break
-
-    rowWidth += rowWidth ? gap + width : width
-    // 第一项是「全部」。第二行需要给末尾的「展开」留位置。
-    if (row === 1 || rowWidth + gap + toggleWidth <= availableWidth) {
-      lastCompactIndex = index
-    }
-  }
-
-  compactTagCount.value = row > 2 ? lastCompactIndex : allTags.value.length
-}
-
-watch(tagFilters, (filters, _, onCleanup) => {
-  if (!filters) return
-  measureTagRows()
-  const observer = new ResizeObserver(measureTagRows)
-  observer.observe(filters)
-  onCleanup(() => observer.disconnect())
-}, { flush: 'post' })
-
-watch([allTags, activeTags], measureTagRows, { flush: 'post' })
-
-const taggedPosts = computed(() => {
-  if (activeTags.value.length === 0) return null
-  return allPosts.value.filter(p =>
-    p.tags?.some(t => activeTags.value.includes(t.name)),
-  )
+const scopedPosts = computed(() => {
+  const tags = new Set(activeTags.value)
+  const series = selectedSeries.value
+  if (!tags.size && !series.size) return null
+  return allPosts.value.filter((post) => {
+    if (tags.size && !post.tags?.some(tag => tags.has(tag.name))) return false
+    if (!series.size) return true
+    const memberships = seriesBySlug.value.get(post.slug)
+    return memberships?.length
+      ? memberships.some(position => series.has(position.groupKey))
+      : series.has(UNSECTIONED_KEY)
+  })
 })
-const filteredPosts = computed(() => taggedPosts.value ?? allPosts.value)
-watch([query, taggedPosts], queueSearch)
+const filteredPosts = computed(() => scopedPosts.value ?? allPosts.value)
+watch([query, scopedPosts], queueSearch)
 
 const openCatalog = shallowRef<{ group: ArticleGroup; currentSlug?: string } | null>(null)
 
@@ -202,10 +186,8 @@ function openArticleCatalog(slug: string, groupKey: string) {
   if (group) openCatalog.value = { group, currentSlug: slug }
 }
 
-// 归档按系列分组（卡片和列表共用）：一篇文章只归入它所属的第一个系列，
+// 归档按系列分组（卡片和列表共用）：一篇文章只归入第一个匹配的系列，
 // 没有系列的统一落到「独立文章」组；组内按篇目序号，组间按最近更新排，兜底组固定最后。
-const UNSECTIONED_KEY = 'unsectioned'
-
 interface ArchiveRow {
   post: ArchivePost
   position?: ArticlePosition
@@ -225,10 +207,12 @@ interface ArchiveSection {
 
 function archiveRow(post: ArchivePost): ArchiveRow {
   const positions = articleGroups.value.positions.get(post.slug) ?? []
+  const selected = selectedSeries.value
+  const position = seriesBySlug.value.get(post.slug)?.find(series => !selected.size || selected.has(series.groupKey))
   return {
     post,
-    position: positions.find(position => position.kind === 'series'),
-    topic: positions.find(position => position.kind === 'topic'),
+    position,
+    topic: positions.find(entry => entry.kind === 'topic' && (!selected.size || entry.parentSeries === position?.title)),
   }
 }
 
@@ -242,6 +226,22 @@ const orderIndex = computed(() => {
   for (const [position, key] of (sectionOrder.value ?? []).entries()) index.set(key, position)
   return index
 })
+
+function compareSeriesOrder(a: string, b: string) {
+  if (a === UNSECTIONED_KEY || b === UNSECTIONED_KEY) {
+    return Number(a === UNSECTIONED_KEY) - Number(b === UNSECTIONED_KEY)
+  }
+  const order = orderIndex.value
+  const ai = order.get(a) ?? Infinity
+  const bi = order.get(b) ?? Infinity
+  return ai === bi ? 0 : ai - bi
+}
+
+watch(seriesOptions, (options) => {
+  const available = new Set(options.map(({ value }) => value))
+  const current = activeSeries.value.filter(key => available.has(key))
+  if (current.length !== activeSeries.value.length) activeSeries.value = current
+}, { immediate: true })
 
 const draggingSection = ref<string | null>(null)
 const dragOverSection = ref<string | null>(null)
@@ -291,7 +291,7 @@ const sections = computed<ArchiveSection[]>(() => {
     if (!section) {
       section = {
         key,
-        title: series?.title ?? '独立文章',
+        title: series?.title ?? INDEPENDENT_LABEL,
         group: series ? articleGroups.value.byKey.get(series.groupKey) : undefined,
         rows: [],
         latest: 0,
@@ -311,18 +311,7 @@ const sections = computed<ArchiveSection[]>(() => {
     section.hasPosition = section.rows.some(row => Boolean(row.position))
   }
 
-  const order = orderIndex.value
-  return [...map.values()].sort((a, b) => {
-    if (a.key === UNSECTIONED_KEY) return 1
-    if (b.key === UNSECTIONED_KEY) return -1
-    // 拖拽过的系列按记录的顺序排，没记录的按最近更新排在后面
-    const ai = order.get(a.key)
-    const bi = order.get(b.key)
-    if (ai !== undefined && bi !== undefined) return ai - bi
-    if (ai !== undefined) return -1
-    if (bi !== undefined) return 1
-    return b.latest - a.latest
-  })
+  return [...map.values()].sort((a, b) => compareSeriesOrder(a.key, b.key) || b.latest - a.latest)
 })
 
 const displayedSections = computed<ArchiveSection[]>(() => {
@@ -360,6 +349,15 @@ function toggleAllSections() {
     : new Set(sections.value.map(section => section.key))
 }
 
+function toggleSeries(key: string) {
+  if (selectedSeries.value.has(key)) {
+    activeSeries.value = activeSeries.value.filter(value => value !== key)
+    return
+  }
+  activeSeries.value = [...activeSeries.value, key]
+  if (collapsedSections.value.has(key)) toggleSection(key)
+}
+
 function toggleTag(name: string) {
   activeTags.value = activeTags.value.includes(name)
     ? activeTags.value.filter((n) => n !== name)
@@ -376,7 +374,7 @@ const statusText = computed(() => {
     if (!searchPage.value && searchFailed.value) return '搜索失败'
     return `${searchTotal.value} 篇匹配`
   }
-  if (activeTags.value.length) return `${filteredPosts.value.length} 篇`
+  if (scopedPosts.value) return `${filteredPosts.value.length} 篇`
   return `${allPosts.value.length} 篇文章`
 })
 
@@ -399,14 +397,14 @@ function formatDate(date: string) {
           <template v-if="error">文章</template>
           <template v-else>
             <button
-              v-for="name in activeTags"
-              :key="name"
+              v-for="filter in selectedFilters"
+              :key="filter.key"
               type="button"
               class="tag-text inline-flex items-center gap-1 rounded-sm border border-[var(--reader-line)] bg-[var(--reader-surface)] px-2 py-0.5 text-[13px] leading-5 text-[var(--reader-ink)] transition-colors hover:border-[var(--reader-accent)] hover:text-[var(--reader-accent)]"
-              :title="`取消筛选 #${name}`"
-              @click="removeTag(name)"
+              :title="`取消筛选 ${filter.label}`"
+              @click="filter.remove()"
             >
-              #{{ name }}
+              {{ filter.label }}
               <span aria-hidden="true" class="text-sm leading-none opacity-60">×</span>
               <span class="sr-only">取消筛选</span>
             </button>
@@ -461,52 +459,28 @@ function formatDate(date: string) {
         </div>
       </div>
 
-      <div v-if="allTags.length" class="tag-text mt-4 rounded-md border border-[var(--reader-line)] px-4 py-3">
-        <div
-          ref="tagFilters"
-          role="group"
-          aria-label="标签筛选"
-          class="relative flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] leading-5"
-          :class="compactTagCount === null && 'max-h-14 overflow-clip'"
-        >
-          <button
-            type="button"
-            class="max-w-full truncate py-0.5 transition-colors"
-            :class="activeTags.length === 0
-              ? 'font-medium text-[var(--reader-ink)] underline decoration-[var(--reader-accent)] underline-offset-4'
-              : 'text-[var(--reader-muted)] hover:text-[var(--reader-ink)]'"
-            :aria-pressed="activeTags.length === 0"
-            @click="activeTags = []"
-          >
-            全部<span class="ml-1 text-[11px] tabular-nums opacity-60">{{ allPosts.length }}</span>
-          </button>
-          <button
-            v-for="(tag, index) in allTags"
-            :key="tag.name"
-            type="button"
-            class="max-w-full truncate py-0.5 transition-colors"
-            :class="[
-              activeTags.includes(tag.name)
-                ? 'font-medium text-[var(--reader-ink)] underline decoration-[var(--reader-accent)] underline-offset-4'
-                : 'text-[var(--reader-muted)] hover:text-[var(--reader-ink)]',
-              !tagsExpanded && compactTagCount !== null && index >= compactTagCount && 'absolute left-0 top-0 invisible',
-            ]"
-            :aria-pressed="activeTags.includes(tag.name)"
-            @click="toggleTag(tag.name)"
-          >
-            #{{ tag.name }}<span class="ml-1 text-[11px] tabular-nums opacity-60">{{ tag.count }}</span>
-          </button>
-          <button
-            type="button"
-            class="w-8 shrink-0 whitespace-nowrap py-0.5 text-left text-[var(--reader-accent)] underline-offset-4 hover:underline"
-            :class="!hasMoreTags && 'absolute left-0 top-0 invisible'"
-            :aria-expanded="tagsExpanded"
-            @click="tagsExpanded = !tagsExpanded"
-          >
-            {{ tagsExpanded ? '收起' : '展开' }}
-          </button>
-        </div>
-      </div>
+      <ArchiveFilters
+        v-if="seriesOptions.length"
+        class="mt-4"
+        label="系列筛选"
+        all-label="全部系列"
+        :total="allPosts.length"
+        :options="seriesOptions"
+        :selected="activeSeries"
+        @toggle="toggleSeries"
+        @clear="activeSeries = []"
+      />
+      <ArchiveFilters
+        v-if="allTags.length"
+        :class="seriesOptions.length ? 'mt-2' : 'mt-4'"
+        label="标签筛选"
+        all-label="全部标签"
+        :total="allPosts.length"
+        :options="allTags"
+        :selected="activeTags"
+        @toggle="toggleTag"
+        @clear="activeTags = []"
+      />
 
       <div v-if="displayedSections.length" class="mt-5 space-y-7">
         <section
@@ -548,7 +522,7 @@ function formatDate(date: string) {
               </span>
             </button>
             <button
-              v-if="section.key !== UNSECTIONED_KEY && collapsedSections.has(section.key)"
+              v-if="!selectedSeries.size && section.key !== UNSECTIONED_KEY && collapsedSections.has(section.key)"
               type="button"
               draggable="true"
               class="section-drag hidden shrink-0 cursor-grab self-center rounded p-1.5 text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-ink)] active:cursor-grabbing lg:block"
@@ -676,7 +650,7 @@ function formatDate(date: string) {
       </div>
 
       <p v-else-if="!searching && !searchFailed" class="border-b border-[var(--reader-line)] py-16 text-center text-sm text-[var(--reader-muted)]">
-        {{ error && !query ? '文章暂时无法加载' : query ? '没有找到匹配的文章' : activeTags.length ? '所选标签下暂无文章' : '暂无文章' }}
+        {{ error && !query ? '文章暂时无法加载' : query ? '没有找到匹配的文章' : scopedPosts ? '没有符合筛选条件的文章' : '暂无文章' }}
       </p>
       <p
         v-if="query && (searchFailed || (searching && searchPage > 0))"
@@ -778,14 +752,6 @@ function formatDate(date: string) {
 
 .archive-search input:focus {
   outline: none;
-}
-
-.series-filter summary::-webkit-details-marker {
-  display: none;
-}
-
-.series-filter[open] .series-chevron {
-  transform: rotate(180deg);
 }
 
 /* 标签统一用宋体，与站点标题一致 */

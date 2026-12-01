@@ -5,6 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Request } from 'express';
+import { isAdminSession } from '../../modules/auth/admin-session';
 
 /**
  * Admin 路由守卫
@@ -15,14 +16,8 @@ export class AdminGuard implements CanActivate {
   canActivate(context: ExecutionContext): boolean {
     const request = context.switchToHttp().getRequest<Request>();
 
-    // 优先读 cookie，其次读 Authorization: Bearer <token>
-    const token =
-      request.cookies?.['admin_token'] ||
-      request.headers.authorization?.replace('Bearer ', '');
-
-    const validToken = process.env.ADMIN_TOKEN || process.env.ADMIN_PASSWORD || 'admin123';
-
-    if (!token || token !== validToken) {
+    const bearer = request.headers.authorization?.match(/^Bearer (.+)$/i)?.[1];
+    if (!isAdminSession(bearer ?? request.cookies?.['admin_token'])) {
       throw new UnauthorizedException('请先登录管理后台');
     }
 

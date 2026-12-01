@@ -1,15 +1,15 @@
-import { Controller, Post, Body, UnauthorizedException } from '@nestjs/common';
+import { Controller, Header, Post, Body, UnauthorizedException } from '@nestjs/common';
+import { createAdminSession } from './admin-session';
 
 @Controller('auth')
 export class AuthController {
   @Post('login')
+  @Header('Cache-Control', 'no-store')
   login(@Body() body: { password: string }) {
-    const adminPassword = process.env.ADMIN_PASSWORD || 'admin123';
-    if (body.password !== adminPassword) {
+    const adminPassword = process.env.ADMIN_PASSWORD;
+    if (!adminPassword || body?.password !== adminPassword) {
       throw new UnauthorizedException('密码错误');
     }
-    // 简单 token：生产环境请替换为 JWT
-    const token = Buffer.from(`admin:${Date.now()}`).toString('base64');
-    return { token };
+    return { token: createAdminSession() };
   }
 }

@@ -35,6 +35,23 @@ model Post {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
   tags        PostTag[]
+  annotations PostAnnotation[]
+}
+
+model PostAnnotation {
+  id        String   @id @db.Uuid
+  postId    Int
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  start     Int
+  quote     String   @db.Text
+  prefix    String   @db.Text
+  suffix    String   @db.Text
+  content   String   @db.Text
+  revision  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([postId, createdAt])
 }
 
 model PostTag {

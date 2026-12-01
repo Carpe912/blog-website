@@ -1,4 +1,5 @@
 import type { ArchivePost } from '~/utils/articleSeries'
+import type { AnnotationAnchor, ArticleAnnotation } from '~/utils/annotationAnchors'
 
 function getBaseUrl() {
   // useRuntimeConfig 在 composable 中可用
@@ -9,8 +10,8 @@ function getBaseUrl() {
   }
 }
 
-async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const res = await $fetch<any>(`${getBaseUrl()}${path}`, {
+async function apiFetch<T>(path: string, options: RequestInit = {}, baseURL = getBaseUrl()): Promise<T> {
+  const res = await $fetch<any>(`${baseURL}${path}`, {
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -57,3 +58,22 @@ export const useTagsApi = () => ({
     apiFetch<any>(`/tags/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   remove: (id: number) => apiFetch<void>(`/tags/${id}`, { method: 'DELETE' }),
 })
+
+export function usePostAnnotationsApi(token: () => string | null | undefined) {
+  const baseURL = getBaseUrl()
+  const request = <T>(postId: number, path: string, options?: RequestInit) =>
+    apiFetch<T>(`/posts/${postId}/annotations${path}`, {
+      ...options,
+      headers: { Authorization: `Bearer ${token() ?? ''}` },
+    }, baseURL)
+
+  return {
+    list: (postId: number) => request<ArticleAnnotation[]>(postId, ''),
+    create: (postId: number, annotation: AnnotationAnchor & { id: string; content: string }) =>
+      request<ArticleAnnotation>(postId, '', { method: 'POST', body: JSON.stringify(annotation) }),
+    update: (postId: number, id: string, content: string, revision: number) =>
+      request<ArticleAnnotation>(postId, `/${id}`, { method: 'PATCH', body: JSON.stringify({ content, revision }) }),
+    remove: (postId: number, id: string, revision: number) =>
+      request<void>(postId, `/${id}?revision=${revision}`, { method: 'DELETE' }),
+  }
+}

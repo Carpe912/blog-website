@@ -89,6 +89,7 @@ const password = ref('')
 const loading = ref(false)
 const error = ref('')
 const router = useRouter()
+const route = useRoute()
 
 async function handleLogin() {
   loading.value = true
@@ -99,8 +100,9 @@ async function handleLogin() {
       method: 'POST',
       body: { password: password.value },
     })
-    useCookie('admin_token', { maxAge: 60 * 60 * 24 }).value = res.data.token
-    router.push('/admin')
+    useCookie('admin_token', { maxAge: 60 * 60 * 24, sameSite: 'strict', secure: location.protocol === 'https:' }).value = res.data.token
+    const returnTo = route.query.returnTo
+    await router.push(typeof returnTo === 'string' && /^\/blog\/[^\\?#]+$/.test(returnTo) ? returnTo : '/admin')
   } catch {
     error.value = '密码错误，请重试'
   } finally {

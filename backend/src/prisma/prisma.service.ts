@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit, OnModuleDestroy } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { patchPostCatalog } from './patch-post-catalog';
+import { patchPostAnnotations } from './patch-post-annotations';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
@@ -10,6 +11,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     await this.$connect();
     const { applied, updated } = await patchPostCatalog(this);
     if (applied) this.logger.log(`已补录 ${updated} 篇文章的归属`);
+    await patchPostAnnotations(this);
   }
 
   async onModuleDestroy() {

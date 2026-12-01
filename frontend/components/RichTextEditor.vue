@@ -26,6 +26,7 @@ const props = withDefaults(
   defineProps<{
     modelValue: string
     placeholder?: string
+    compact?: boolean
   }>(),
   { placeholder: '开始写作…' },
 )
@@ -36,10 +37,12 @@ const lowlight = createLowlight(common)
 
 const editor = useEditor({
   content: props.modelValue || '',
+  autofocus: props.compact ? 'end' : false,
   extensions: [
     StarterKit.configure({
       codeBlock: false,
-      heading: { levels: [1, 2, 3] },
+      heading: props.compact ? false : { levels: [1, 2, 3] },
+      horizontalRule: props.compact ? false : {},
     }),
     Underline,
     Highlight.configure({ multicolor: false }),
@@ -48,21 +51,24 @@ const editor = useEditor({
       autolink: true,
       HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank' },
     }),
-    Image.configure({ inline: false, allowBase64: true }),
     Placeholder.configure({ placeholder: props.placeholder }),
-    TextAlign.configure({ types: ['heading', 'paragraph'] }),
-    TaskList,
-    TaskItem.configure({ nested: true }),
-    Table.configure({ resizable: true }),
-    TableRow,
-    TableHeader,
-    TableCell,
+    ...(props.compact ? [] : [
+      Image.configure({ inline: false, allowBase64: true }),
+      TextAlign.configure({ types: ['heading', 'paragraph'] }),
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      Table.configure({ resizable: true }),
+      TableRow,
+      TableHeader,
+      TableCell,
+    ]),
     CodeBlockLowlight.configure({ lowlight }),
   ],
   editorProps: {
     attributes: {
       class: 'rte-content prose-editor',
       spellcheck: 'false',
+      ...(props.compact ? { role: 'textbox', 'aria-label': '批注内容', 'aria-multiline': 'true' } : {}),
     },
   },
   onUpdate: ({ editor }) => {
@@ -276,6 +282,11 @@ const groups: Tool[][] = [
   ],
 ]
 
+const hiddenTools = new Set(['h1', 'h2', 'h3', 'taskList', 'horizontalRule', 'table', 'image', 'alignLeft', 'alignCenter'])
+const toolbarGroups = computed(() => props.compact
+  ? groups.map(group => group.filter(tool => !hiddenTools.has(tool.key))).filter(group => group.length > 0)
+  : groups)
+
 // 字数统计
 const wordCount = computed(() => {
   const text = editor.value?.getText() ?? ''
@@ -284,10 +295,10 @@ const wordCount = computed(() => {
 </script>
 
 <template>
-  <div class="rte-root">
+  <div class="rte-root" :class="{ 'rte-compact': compact }">
     <!-- 工具栏 -->
     <div v-if="editor" class="rte-toolbar">
-      <div v-for="(group, gi) in groups" :key="gi" class="rte-group">
+      <div v-for="(group, gi) in toolbarGroups" :key="gi" class="rte-group">
         <span v-if="gi > 0" class="rte-sep" aria-hidden="true" />
         <button
           v-for="tool in group"
@@ -359,6 +370,12 @@ const wordCount = computed(() => {
 }
 :deep(.ProseMirror) > * + * {
   margin-top: 0.9em;
+}
+
+.rte-compact :deep(.ProseMirror) {
+  min-height: 8rem;
+  padding: 0.75rem;
+  overflow-wrap: anywhere;
 }
 
 /* 标题 */

@@ -4,9 +4,10 @@ import { PostsService } from './posts.service';
 import { AiService } from './ai.service';
 import { EmbeddingService } from './embedding.service';
 import { ChapterSearchService } from './chapter-search.service';
+import { PostAnnotationsController } from './post-annotations.controller';
 
 @Module({
-  controllers: [PostsController],
+  controllers: [PostsController, PostAnnotationsController],
   providers: [PostsService, AiService, EmbeddingService, ChapterSearchService],
 })
 export class PostsModule {}

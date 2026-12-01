@@ -29,12 +29,14 @@ function measureRows() {
   const toggleWidth = buttons.pop()!.getBoundingClientRect().width
   const availableWidth = element.getBoundingClientRect().width
   const gap = Number.parseFloat(getComputedStyle(element).columnGap)
+  const compactOptionWidth = Math.max(0, availableWidth - gap - toggleWidth)
   let row = 1
   let rowWidth = 0
   let lastCompactIndex = 0
 
   for (const [index, button] of buttons.entries()) {
-    const width = button.getBoundingClientRect().width
+    const fullWidth = button.getBoundingClientRect().width
+    const width = index === 0 ? fullWidth : Math.min(fullWidth, compactOptionWidth)
     if (rowWidth && rowWidth + gap + width > availableWidth) {
       row += 1
       rowWidth = 0
@@ -82,8 +84,9 @@ watch(() => [props.options, props.selected, props.total], measureRows, { flush: 
         v-for="(option, index) in options"
         :key="option.value"
         type="button"
-        class="max-w-full truncate py-0.5 transition-colors"
+        class="py-0.5 transition-colors"
         :class="[
+          expanded ? 'max-w-full break-words' : 'max-w-[calc(100%_-_3rem)] truncate',
           selectedValues.has(option.value) ? activeClass : inactiveClass,
           !expanded && compactCount !== null && index >= compactCount && 'absolute left-0 top-0 invisible',
         ]"

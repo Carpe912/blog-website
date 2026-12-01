@@ -10,7 +10,7 @@ import { UpdatePostDto } from './dto/update-post.dto';
 import { QueryPostDto } from './dto/query-post.dto';
 import { TAG_RULES } from './tag-vocabulary';
 import { inferLegacyCatalog, normalizeMemberships, readCatalogHeader, type ArticleCatalog } from './article-catalog';
-import { ChapterSearchService } from './chapter-search.service';
+import { ChapterSearchService, normalizeSearchText } from './chapter-search.service';
 
 function catalogFields(memberships: ArticleCatalog[]) {
   return {
@@ -93,10 +93,6 @@ function normalizeQuery(raw: string): string {
     .replace(/^(搜索|搜|查找|找|查)(一下|下)?/g, '')
     .replace(/^\s*(关于|有关|类似|跟|和)\s*/g, '')
     .trim();
-}
-
-function normalizeSearchText(raw: string): string {
-  return String(raw ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
 }
 
 // 宽泛主题可以跨系列检索。协议名只匹配标题，避免正文偶尔提到 HTTP 就被召回。
@@ -299,6 +295,7 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     const candidates = corpus.filter(post => (!postIds || postIds.has(post.id)) && (!listedOnly || post.listed));
     const matchesQuery = (value: string) => normalizeSearchText(value).includes(query);
     const isNetworkQuery = NETWORK_QUERIES.has(query);
+    const matchBodyText = query.length >= 2 && !isNetworkQuery;
     const matches = candidates.map((post) => {
       const title = normalizeSearchText(post.title);
       const memberships: ArticleCatalog[] = Array.isArray(post.memberships) && post.memberships.length
@@ -317,17 +314,22 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
       return { post, lexical, heading, inExcerpt: matchesQuery(post.excerpt) };
     });
 
-    const { matches: semantic, available } = await this.chapterSearch.rank(query, candidates);
+    const { matches: body, available } = await this.chapterSearch.rank(query, candidates, matchBodyText);
 
-    // 字面和目录命中可独立返回。向量用于补召回及同类结果排序。
     const ranked = matches.map(({ post, lexical, heading, inExcerpt }) => {
-      const bestSection = semantic.get(post.id);
-      const cos = bestSection?.score ?? 0;
-      let score = 0;
-      if (lexical) score = lexical + Math.max(cos, 0) * 0.09;
-      else if (inExcerpt && (!isNetworkQuery || cos >= 0.45)) score = 0.55;
-      else if (cos >= 0.62) score = cos * 0.5;
-      const matchedHeading = heading ?? (cos >= 0.62 ? bestSection?.heading : undefined);
+      const evidence = body.get(post.id);
+      const relevance = evidence?.relevance ?? 0;
+      const cos = evidence?.similarity ?? 0;
+      const metadata = lexical || (inExcerpt && (!isNetworkQuery || cos >= 0.45) ? 0.55 : 0);
+      // 保留「网络」这类专题词按标题优先的规则，其余查询由正文相关性主导。
+      let score = Math.max(metadata * 0.65, relevance);
+      if (isNetworkQuery) {
+        score = metadata || (relevance > 0 ? cos * 0.5 : 0);
+        if (lexical) score += cos * 0.09;
+      } else if (relevance > 0) {
+        score += metadata * 0.08;
+      }
+      const matchedHeading = heading ?? evidence?.heading;
       return { post, score, matchedHeading };
     })
       .filter(({ score }) => score > 0)

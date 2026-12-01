@@ -41,7 +41,7 @@ function scanHeadings(html: string) {
     const explicitId = decodeHeadingText(idAttr?.[2] ?? idAttr?.[3] ?? idAttr?.[4] ?? '');
     const plain = inner.replace(/<[^>]+>/g, '').trim();
     return [{
-      start: match.index, level, rawAttrs, idAttr, explicitId,
+      start: match.index, bodyStart: match.index + match[0].length, level, rawAttrs, idAttr, explicitId,
       text: decodeHeadingText(plain).replace(/\s+/g, ' ').trim(),
       defaultId: slugifyHeading(plain) || 'heading-' + level,
     }];
@@ -61,8 +61,8 @@ function scanHeadings(html: string) {
   });
 }
 
-export function readArticleHeadings(html: string): ArticleHeading[] {
-  return scanHeadings(html).map(({ id, text, level }) => ({ id, text, level }));
+export function readArticleHeadings(html: string): (ArticleHeading & { start: number; bodyStart: number })[] {
+  return scanHeadings(html).map(({ id, text, level, start, bodyStart }) => ({ id, text, level, start, bodyStart }));
 }
 
 export function addArticleHeadingIds(html: string): string {

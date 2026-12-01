@@ -4,15 +4,17 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { gunzip, gzip } from 'node:zlib';
+import sanitizeHtml = require('sanitize-html');
 import { readArticleHeadings } from './article-headings';
 import { EmbeddingService } from './embedding.service';
 
 type Source = { id: number; title: string; content: string };
 export type SearchHeading = { id: string; text: string };
-type Section = { heading?: SearchHeading; input: string };
+type Passage = { heading?: SearchHeading; input: string; text: string };
 type Entry = {
   source: Source;
-  sections: Section[];
+  headings: SearchHeading[];
+  passages: Passage[];
   fingerprint: string;
   vectors: (Float32Array | null)[];
   loaded: boolean;
@@ -29,15 +31,76 @@ const GENERIC_HEADINGS = new Set([
 ]);
 const READING_PROMPT = /^(?:读完这篇(?:文章)?你能带走什么|带着(?:这些|以下|下列)问题阅读(?:本文|这篇文章)?)$/;
 const CONTEXTUAL_HEADING = /^(?:常见问题|faq)[。！!：:？?]*$/i;
+const BODY_BLOCKS = [
+  'address', 'article', 'aside', 'blockquote', 'br', 'caption', 'dd', 'div', 'dl', 'dt',
+  'figcaption', 'figure', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr',
+  'li', 'main', 'ol', 'p', 'pre', 'section', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'ul',
+];
+const BODY_ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>' };
+const PASSAGE_LENGTH = 1200;
+const MIN_SIMILARITY = 0.62;
+
+export function normalizeSearchText(raw: string): string {
+  return String(raw ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ');
+}
 
 function headingName(text: string): string {
   return text.replace(/^(?:第[一二三四五六七八九十\d]+[章节部分]\s*[:：、]?\s*|[一二三四五六七八九十]+[、.．]\s*|\d+(?:[.．]\d+)*(?:[.．、)\s]+))/, '').trim();
 }
 
-function makeSections({ title, content }: Source): Section[] {
-  const sections: Section[] = [];
+function passageTexts(content: string): string[] {
+  const html = sanitizeHtml(content, {
+    allowedTags: BODY_BLOCKS,
+    allowedAttributes: {},
+    nonTextTags: ['script', 'style', 'template', 'noscript', 'iframe', 'textarea', 'option', 'xmp'],
+  });
+  const blocks = html.replace(/<[^>]+>/g, '\n')
+    .replace(/&(?:amp|lt|gt);/g, entity => BODY_ENTITIES[entity])
+    .split(/\n+/).map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const texts: string[] = [];
+  let text = '';
+  for (const block of blocks) {
+    if (text && text.length + block.length + 1 > PASSAGE_LENGTH) {
+      texts.push(text);
+      text = '';
+    }
+    if (block.length > PASSAGE_LENGTH) {
+      // 长段落按句界切分，超长的单行代码按长度切分。
+      let rest = block;
+      while (rest.length > PASSAGE_LENGTH) {
+        const prefix = rest.slice(0, PASSAGE_LENGTH);
+        const boundary = Math.max(prefix.lastIndexOf('。'), prefix.lastIndexOf('；'), prefix.lastIndexOf(' ')) + 1;
+        const end = boundary > PASSAGE_LENGTH * 0.7 ? boundary : PASSAGE_LENGTH;
+        texts.push(rest.slice(0, end).trim());
+        rest = rest.slice(end).trimStart();
+      }
+      text = rest;
+    } else {
+      text = text ? text + ' ' + block : block;
+    }
+  }
+  if (text) texts.push(text);
+  return texts;
+}
+
+function indexArticle({ content }: Source) {
+  const headings: SearchHeading[] = [];
+  const passages: Passage[] = [];
   const ancestors: string[] = [];
-  for (const { id, text, level } of readArticleHeadings(content)) {
+  const seen = new Set<string>();
+  let bodyStart = 0;
+  let heading: SearchHeading | undefined;
+  const append = (end: number) => {
+    for (const input of passageTexts(content.slice(bodyStart, end))) {
+      const text = normalizeSearchText(input).trim();
+      if (!text || seen.has(text)) continue;
+      seen.add(text);
+      passages.push({ heading, input, text });
+    }
+  };
+  for (const { id, text, level, start, bodyStart: nextStart } of readArticleHeadings(content)) {
+    append(start);
+    bodyStart = nextStart;
     const name = headingName(text);
     const label = name.toLowerCase().replace(/[。！!：:？?]+$/, '');
     ancestors.length = level - 1;
@@ -45,13 +108,12 @@ function makeSections({ title, content }: Source): Section[] {
       && !GENERIC_HEADINGS.has(label)
       && !READING_PROMPT.test(label)
       && (!CONTEXTUAL_HEADING.test(name) || ancestors.some(Boolean));
-    if (meaningful && level > 1) {
-      const path = [...new Set([title.trim(), ...ancestors.filter(Boolean), name])];
-      sections.push({ heading: { id, text }, input: path.join(' → ') });
-    }
+    heading = level > 1 ? { id, text } : undefined;
+    if (meaningful && heading) headings.push(heading);
     ancestors.push(meaningful ? name : '');
   }
-  return sections.length ? sections : [{ input: title.trim() }];
+  append(content.length);
+  return { headings, passages };
 }
 
 function unitVector(vector: number[] | null | undefined): Float32Array | null {
@@ -88,18 +150,19 @@ export class ChapterSearchService implements OnModuleDestroy {
         entries.set(post.id, existing);
         continue;
       }
-      const sections = makeSections(post);
+      const { headings, passages } = indexArticle(post);
       const fingerprint = createHash('sha256')
-        .update(JSON.stringify([this.embedding.cacheNamespace, sections.map(section => section.input)]))
+        .update(JSON.stringify(['body', this.embedding.cacheNamespace, passages.map(passage => passage.input)]))
         .digest('hex');
       if (existing?.fingerprint === fingerprint) {
         existing.source = post;
-        existing.sections = sections;
+        existing.headings = headings;
+        existing.passages = passages;
         entries.set(post.id, existing);
         continue;
       }
       entries.set(post.id, {
-        source: post, sections, fingerprint, vectors: sections.map(() => null), loaded: false, lastAttempt: 0,
+        source: post, headings, passages, fingerprint, vectors: passages.map(() => null), loaded: false, lastAttempt: 0,
       });
     }
     this.entries = entries;
@@ -108,35 +171,45 @@ export class ChapterSearchService implements OnModuleDestroy {
   }
 
   findHeading(postId: number, matchesQuery: (text: string) => boolean): SearchHeading | undefined {
-    return this.entries.get(postId)?.sections.find(({ heading }) => heading && matchesQuery(heading.text))?.heading;
+    return this.entries.get(postId)?.headings.find(heading => matchesQuery(heading.text));
   }
 
-  async rank(query: string, candidates: { id: number }[]) {
-    const matches = new Map<number, { score: number; heading?: SearchHeading }>();
+  async rank(query: string, candidates: { id: number }[], matchBodyText: boolean) {
+    const matches = new Map<number, { similarity: number; relevance: number; heading?: SearchHeading }>();
     const entries = this.entries;
-    if (!candidates.some(({ id }) => this.readyEntries.has(entries.get(id)))) {
-      return { matches, available: false };
-    }
-    const [queryEmbedding] = await this.embedding.embedMany([query], 2_000);
-    const queryVector = unitVector(queryEmbedding);
-    if (!queryVector) return { matches, available: false };
+    const queryVector = candidates.some(({ id }) => this.readyEntries.has(entries.get(id)))
+      ? unitVector((await this.embedding.embedMany([query], 2_000))[0])
+      : null;
 
     for (const { id } of candidates) {
       const entry = entries.get(id);
       if (!entry) continue;
-      let score = 0;
+      let bestSimilarity = 0;
+      let strongest = 0;
       let heading: SearchHeading | undefined;
-      for (let i = 0; i < entry.vectors.length; i++) {
+      const scores: number[] = [];
+      for (let i = 0; i < entry.passages.length; i++) {
+        const passage = entry.passages[i];
         const vector = entry.vectors[i];
-        if (!vector) continue;
-        const candidate = similarity(queryVector, vector);
-        if (candidate <= score) continue;
-        score = candidate;
-        heading = entry.sections[i].heading;
+        const cos = queryVector && vector ? similarity(queryVector, vector) : 0;
+        bestSimilarity = Math.max(bestSimilarity, cos);
+        const exact = matchBodyText && passage.text.includes(query);
+        if (!exact && cos < MIN_SIMILARITY) continue;
+        const strength = Math.max(cos, exact ? 0.64 : 0);
+        scores.push(strength);
+        if (strength > strongest || (strength === strongest && !heading)) {
+          strongest = strength;
+          heading = passage.heading;
+        }
       }
-      if (score > 0) matches.set(id, { score, heading });
+      // 主要依据最相关的片段，另给最多两个相关片段加分，避免长文靠篇幅取胜。
+      scores.sort((a, b) => b - a);
+      if (bestSimilarity > 0 || strongest > 0) {
+        const relevance = strongest + (scores[1] ?? 0) * 0.14 + (scores[2] ?? 0) * 0.08;
+        matches.set(id, { similarity: bestSimilarity, relevance, heading });
+      }
     }
-    return { matches, available: true };
+    return { matches, available: Boolean(queryVector) };
   }
 
   onModuleDestroy() {
@@ -173,12 +246,12 @@ export class ChapterSearchService implements OnModuleDestroy {
     for (const entry of entries) {
       if (this.stopped) return;
       if (this.entries.get(entry.source.id) !== entry) continue;
-      const missing = entry.sections.map((section, index) => ({ section, index }))
+      const missing = entry.passages.map((passage, index) => ({ passage, index }))
         .filter(({ index }) => entry.vectors[index] === null);
       if (missing.length === 0) continue;
 
       entry.lastAttempt = Date.now();
-      const vectors = await this.embedding.embedMany(missing.map(({ section }) => section.input));
+      const vectors = await this.embedding.embedMany(missing.map(({ passage }) => passage.input));
       if (this.stopped || this.entries.get(entry.source.id) !== entry) continue;
       let updated = false;
       missing.forEach(({ index }, i) => {
@@ -204,7 +277,7 @@ export class ChapterSearchService implements OnModuleDestroy {
     try {
       const encoded = await readFile(this.file(entry));
       const cached = JSON.parse((await decompress(encoded)).toString('utf8'));
-      if (cached.fingerprint !== entry.fingerprint || cached.vectors?.length !== entry.sections.length) return;
+      if (cached.fingerprint !== entry.fingerprint || cached.vectors?.length !== entry.passages.length) return;
       if (this.entries.get(entry.source.id) !== entry) return;
       entry.vectors = cached.vectors.map(unitVector);
       if (entry.vectors.some(Boolean)) this.readyEntries.add(entry);

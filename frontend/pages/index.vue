@@ -372,6 +372,10 @@ const statusText = computed(() => {
   return `${allPosts.value.length} 篇文章`
 })
 
+function formatSeriesPosition({ index, total }: ArticlePosition) {
+  return `${String(index).padStart(2, '0')}/${String(total).padStart(2, '0')}`
+}
+
 function formatDate(date: string) {
   const d = new Date(date)
   const y = d.getFullYear()
@@ -625,9 +629,9 @@ function formatDate(date: string) {
                 :key="row.post.id"
                 class="archive-row group relative flex items-baseline gap-2 border-b border-[var(--reader-line)] py-3 sm:gap-3"
               >
-                <span v-if="row.position && showSeriesNumber" class="w-6 shrink-0 text-xs tabular-nums text-[var(--reader-muted)]">
-                  <span aria-hidden="true">{{ String(row.position.index).padStart(2, '0') }}</span>
-                  <span class="sr-only">系列第 {{ row.position.index }} 篇</span>
+                <span v-if="row.position && showSeriesNumber" class="w-[7ch] shrink-0 whitespace-nowrap text-xs tabular-nums text-[var(--reader-muted)]">
+                  <span aria-hidden="true">{{ formatSeriesPosition(row.position) }}</span>
+                  <span class="sr-only">系列第 {{ row.position.index }} 篇，共 {{ row.position.total }} 篇</span>
                 </span>
                 <div class="min-w-0 flex-1">
                   <div class="break-words leading-snug">
@@ -641,8 +645,8 @@ function formatDate(date: string) {
                       {{ row.topic.title }}
                     </small>
                   </div>
-                  <span v-if="row.position && !showSeriesNumber" class="mt-1 block break-words text-xs text-[var(--reader-muted)]">
-                    {{ row.position.title }} · 第 {{ row.position.index }} 篇
+                  <span v-if="row.position && !showSeriesNumber" class="mt-1 block break-words text-xs tabular-nums text-[var(--reader-muted)]">
+                    {{ row.position.title }} · <span class="whitespace-nowrap">{{ formatSeriesPosition(row.position) }}</span>
                   </span>
                   <PostAssociationButton
                     v-if="row.post.associatedCount"

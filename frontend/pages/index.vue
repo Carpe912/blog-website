@@ -641,9 +641,6 @@ function formatDate(date: string) {
                     >
                       {{ row.post.title }}
                     </NuxtLink>
-                    <small v-if="row.topic" class="reader-display ml-2 inline-block max-w-[calc(100%_-_0.5rem)] align-baseline text-xs text-[var(--reader-muted)]">
-                      {{ row.topic.title }}
-                    </small>
                     <span v-if="row.post.tags?.length" role="group" aria-label="文章标签" class="tag-text">
                       <button
                         v-for="tag in row.post.tags"
@@ -657,6 +654,9 @@ function formatDate(date: string) {
                         #{{ tag.name }}
                       </button>
                     </span>
+                    <small v-if="row.topic" class="reader-display ml-2 inline-block max-w-[calc(100%_-_0.5rem)] align-baseline text-xs text-[var(--reader-muted)]">
+                      {{ row.topic.title }}
+                    </small>
                   </div>
                   <span v-if="row.position && !showSeriesNumber" class="mt-1 block break-words text-xs tabular-nums text-[var(--reader-muted)]">
                     {{ row.position.title }} · <span class="whitespace-nowrap">{{ formatSeriesPosition(row.position) }}</span>
@@ -675,17 +675,7 @@ function formatDate(date: string) {
                   >
                     命中章节 · {{ row.post.matchedHeading.text }}
                   </NuxtLink>
-                  <span class="mt-1 flex flex-wrap items-baseline gap-x-2.5 text-xs tabular-nums text-[var(--reader-muted)] sm:hidden">
-                    <time :datetime="row.post.createdAt">{{ formatDate(row.post.createdAt) }}</time>
-                    <span>{{ row.post.readingTime ?? 1 }} 分钟</span>
-                  </span>
                 </div>
-                <time class="hidden shrink-0 text-xs tabular-nums text-[var(--reader-muted)] sm:block" :datetime="row.post.createdAt">
-                  {{ formatDate(row.post.createdAt) }}
-                </time>
-                <span class="hidden w-[4.5rem] shrink-0 text-right text-xs tabular-nums text-[var(--reader-muted)] sm:block">
-                  {{ row.post.readingTime ?? 1 }} 分钟
-                </span>
               </li>
             </ul>
           </div>

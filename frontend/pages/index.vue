@@ -201,10 +201,9 @@ interface ArchiveSection {
   group?: ArticleGroup
   rows: ArchiveRow[]
   latest: number
-  // 整组都没有专题/序号时就不渲染对应列，避免留出整列空白
-  hasTopic: boolean
-  hasPosition: boolean
 }
+
+const showSeriesNumber = computed(() => !query.value || selectedSeries.value.size === 1)
 
 function archiveRow(post: ArchivePost): ArchiveRow {
   const positions = articleGroups.value.positions.get(post.slug) ?? []
@@ -213,7 +212,7 @@ function archiveRow(post: ArchivePost): ArchiveRow {
   return {
     post,
     position,
-    topic: positions.find(entry => entry.kind === 'topic' && (!selected.size || entry.parentSeries === position?.title)),
+    topic: positions.find(entry => entry.kind === 'topic' && entry.parentSeries === position?.title),
   }
 }
 
@@ -296,8 +295,6 @@ const sections = computed<ArchiveSection[]>(() => {
         group: series ? articleGroups.value.byKey.get(series.groupKey) : undefined,
         rows: [],
         latest: 0,
-        hasTopic: false,
-        hasPosition: false,
       }
       map.set(key, section)
     }
@@ -308,8 +305,6 @@ const sections = computed<ArchiveSection[]>(() => {
   // 组内按篇目序号升序，读起来和目录一致；没有序号的（独立文章）保持时间倒序
   for (const section of map.values()) {
     section.rows.sort((a, b) => (a.position?.index ?? 0) - (b.position?.index ?? 0))
-    section.hasTopic = section.rows.some(row => Boolean(row.topic))
-    section.hasPosition = section.rows.some(row => Boolean(row.position))
   }
 
   return [...map.values()].sort((a, b) => compareSeriesOrder(a.key, b.key) || b.latest - a.latest)
@@ -324,8 +319,6 @@ const displayedSections = computed<ArchiveSection[]>(() => {
     title: '搜索结果',
     rows,
     latest: 0,
-    hasTopic: rows.some(row => Boolean(row.topic)),
-    hasPosition: rows.some(row => Boolean(row.position)),
   }]
 })
 
@@ -630,18 +623,27 @@ function formatDate(date: string) {
               <li
                 v-for="row in section.rows"
                 :key="row.post.id"
-                class="archive-row group relative flex items-baseline gap-3 border-b border-[var(--reader-line)] py-3 sm:gap-4"
+                class="archive-row group relative flex items-baseline gap-2 border-b border-[var(--reader-line)] py-3 sm:gap-3"
               >
-                <time class="hidden w-[5.5rem] shrink-0 text-xs tabular-nums text-[var(--reader-muted)] sm:block" :datetime="row.post.createdAt">
-                  {{ formatDate(row.post.createdAt) }}
-                </time>
-                <span class="min-w-0 flex-1">
-                  <NuxtLink
-                    :to="`/blog/${row.post.slug}`"
-                    class="reader-display block break-words text-[15px] font-semibold leading-snug transition-colors after:absolute after:inset-0 after:content-[''] group-hover:text-[var(--reader-accent)]"
-                  >
-                    {{ row.post.title }}
-                  </NuxtLink>
+                <span v-if="row.position && showSeriesNumber" class="w-6 shrink-0 text-xs tabular-nums text-[var(--reader-muted)]">
+                  <span aria-hidden="true">{{ String(row.position.index).padStart(2, '0') }}</span>
+                  <span class="sr-only">系列第 {{ row.position.index }} 篇</span>
+                </span>
+                <div class="min-w-0 flex-1">
+                  <div class="break-words leading-snug">
+                    <NuxtLink
+                      :to="`/blog/${row.post.slug}`"
+                      class="reader-display text-[15px] font-semibold transition-colors after:absolute after:inset-0 after:content-[''] group-hover:text-[var(--reader-accent)]"
+                    >
+                      {{ row.post.title }}
+                    </NuxtLink>
+                    <small v-if="row.topic" class="ml-2 inline-block max-w-[calc(100%_-_0.5rem)] align-baseline text-xs text-[var(--reader-muted)]">
+                      {{ row.topic.title }}
+                    </small>
+                  </div>
+                  <span v-if="row.position && !showSeriesNumber" class="mt-1 block break-words text-xs text-[var(--reader-muted)]">
+                    {{ row.position.title }} · 第 {{ row.position.index }} 篇
+                  </span>
                   <PostAssociationButton
                     v-if="row.post.associatedCount"
                     :post-id="row.post.id"
@@ -656,30 +658,14 @@ function formatDate(date: string) {
                   >
                     命中章节 · {{ row.post.matchedHeading.text }}
                   </NuxtLink>
-                  <span
-                    class="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-xs tabular-nums text-[var(--reader-muted)] lg:hidden"
-                    :class="!row.topic && !row.position && 'sm:hidden'"
-                  >
-                    <time class="shrink-0 sm:hidden" :datetime="row.post.createdAt">{{ formatDate(row.post.createdAt) }}</time>
-                    <span class="shrink-0 sm:hidden">{{ row.post.readingTime ?? 1 }} 分钟</span>
-                    <span v-if="row.topic || row.position" class="inline-flex min-w-0 max-w-full items-baseline gap-1.5">
-                      <span v-if="row.topic" class="min-w-0 truncate" :title="row.topic.title">{{ row.topic.title }}</span>
-                      <span v-if="row.position" class="shrink-0">{{ row.position.index }}/{{ row.position.total }}</span>
-                    </span>
+                  <span class="mt-1 flex flex-wrap items-baseline gap-x-2.5 text-xs tabular-nums text-[var(--reader-muted)] sm:hidden">
+                    <time :datetime="row.post.createdAt">{{ formatDate(row.post.createdAt) }}</time>
+                    <span>{{ row.post.readingTime ?? 1 }} 分钟</span>
                   </span>
-                </span>
-                <template v-if="section.hasTopic">
-                  <span v-if="row.topic" class="archive-topic-column hidden shrink-0 truncate text-xs text-[var(--reader-muted)] lg:block" :title="row.topic.title">
-                    {{ row.topic.title }}
-                  </span>
-                  <span v-else class="archive-topic-column hidden shrink-0 lg:block" aria-hidden="true"></span>
-                </template>
-                <template v-if="section.hasPosition">
-                  <span v-if="row.position" class="hidden w-12 shrink-0 text-right text-xs tabular-nums text-[var(--reader-muted)] lg:block">
-                    {{ row.position.index }}/{{ row.position.total }}
-                  </span>
-                  <span v-else class="hidden w-12 shrink-0 lg:block" aria-hidden="true"></span>
-                </template>
+                </div>
+                <time class="hidden shrink-0 text-xs tabular-nums text-[var(--reader-muted)] sm:block" :datetime="row.post.createdAt">
+                  {{ formatDate(row.post.createdAt) }}
+                </time>
                 <span class="hidden w-[4.5rem] shrink-0 text-right text-xs tabular-nums text-[var(--reader-muted)] sm:block">
                   {{ row.post.readingTime ?? 1 }} 分钟
                 </span>
@@ -725,10 +711,6 @@ function formatDate(date: string) {
 
 .archive-list {
   border-top: 1px solid var(--reader-line);
-}
-
-.archive-topic-column {
-  width: clamp(9rem, 14vw, 13rem);
 }
 
 /* 折叠箭头：展开朝下，收起朝右 */

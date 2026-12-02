@@ -641,9 +641,22 @@ function formatDate(date: string) {
                     >
                       {{ row.post.title }}
                     </NuxtLink>
-                    <small v-if="row.topic" class="ml-2 inline-block max-w-[calc(100%_-_0.5rem)] align-baseline text-xs text-[var(--reader-muted)]">
+                    <small v-if="row.topic" class="reader-display ml-2 inline-block max-w-[calc(100%_-_0.5rem)] align-baseline text-xs text-[var(--reader-muted)]">
                       {{ row.topic.title }}
                     </small>
+                    <span v-if="row.post.tags?.length" role="group" aria-label="文章标签" class="tag-text">
+                      <button
+                        v-for="tag in row.post.tags"
+                        :key="tag.id"
+                        type="button"
+                        class="relative z-10 ml-2 inline-block max-w-[calc(100%_-_0.5rem)] break-words align-baseline text-xs transition-colors hover:text-[var(--reader-accent)]"
+                        :class="activeTags.includes(tag.name) ? 'font-medium text-[var(--reader-accent)]' : 'text-[var(--reader-muted)]'"
+                        :aria-pressed="activeTags.includes(tag.name)"
+                        @click="toggleTag(tag.name)"
+                      >
+                        #{{ tag.name }}
+                      </button>
+                    </span>
                   </div>
                   <span v-if="row.position && !showSeriesNumber" class="mt-1 block break-words text-xs tabular-nums text-[var(--reader-muted)]">
                     {{ row.position.title }} · <span class="whitespace-nowrap">{{ formatSeriesPosition(row.position) }}</span>

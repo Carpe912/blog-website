@@ -124,6 +124,7 @@ const UNSECTIONED_KEY = 'unsectioned'
 const INDEPENDENT_LABEL = '独立文章'
 const activeSeries = useState<string[]>('blog-archive-series', () => [])
 const activeTags = useState<string[]>('blog-tags', () => [])
+const tagFiltersOpen = ref(false)
 const selectedSeries = computed(() => new Set(activeSeries.value))
 const seriesBySlug = computed(() => new Map(Array.from(articleGroups.value.positions, ([slug, positions]) =>
   [slug, positions.filter(position => position.kind === 'series')] as const,
@@ -388,46 +389,31 @@ function formatDate(date: string) {
 </script>
 
 <template>
-  <div class="archive-wide pb-20 pt-8 sm:pt-12">
+  <div class="archive-wide pb-20 pt-5 sm:pt-8">
     <h1 class="sr-only">文章</h1>
 
     <section aria-label="文章">
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--reader-line)] pb-4">
-        <div role="status" class="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm tabular-nums text-[var(--reader-muted)]">
-          <template v-if="error">文章</template>
-          <template v-else>
-            <button
-              v-for="filter in selectedFilters"
-              :key="filter.key"
-              type="button"
-              class="tag-text inline-flex items-center gap-1 rounded-sm border border-[var(--reader-line)] bg-[var(--reader-surface)] px-2 py-0.5 text-[13px] leading-5 text-[var(--reader-ink)] transition-colors hover:border-[var(--reader-accent)] hover:text-[var(--reader-accent)]"
-              :title="`取消筛选 ${filter.label}`"
-              @click="filter.remove()"
-            >
-              {{ filter.label }}
-              <span aria-hidden="true" class="text-sm leading-none opacity-60">×</span>
-              <span class="sr-only">取消筛选</span>
-            </button>
-            <span>{{ statusText }}</span>
-          </template>
-        </div>
-        <div class="flex w-full max-w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
-          <label class="archive-search flex w-full items-center gap-2 rounded-md border border-[var(--reader-line)] bg-[var(--reader-surface)] px-3.5 text-[var(--reader-muted)] sm:w-72 lg:w-80 lg:focus-within:w-[40rem]">
-            <svg aria-hidden="true" class="size-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-              <path d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
-            </svg>
-            <input
-              v-model="searchQuery"
-              type="search"
-              aria-label="搜索文章"
-              placeholder="搜索文章"
-              class="min-h-10 min-w-0 flex-1 rounded-sm bg-transparent text-base text-[var(--reader-ink)] placeholder:text-[var(--reader-muted)]"
-            />
-          </label>
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <label class="archive-search flex w-full shrink-0 items-center gap-2 rounded-md border border-[var(--reader-line)] bg-[var(--reader-surface)] px-3.5 text-[var(--reader-muted)] sm:w-72 lg:w-80 lg:focus-within:w-[40rem]">
+          <svg aria-hidden="true" class="size-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+            <path d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+          </svg>
+          <input
+            v-model="searchQuery"
+            type="search"
+            aria-label="搜索文章"
+            placeholder="搜索关键词或技术问题"
+            class="min-h-10 min-w-0 flex-1 rounded-sm bg-transparent text-base text-[var(--reader-ink)] placeholder:text-[var(--reader-muted)]"
+          />
+        </label>
+        <div class="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+          <span role="status" class="mr-auto whitespace-nowrap text-sm tabular-nums text-[var(--reader-muted)]">
+            {{ error && !query ? '文章' : statusText }}
+          </span>
           <button
             v-if="!query && sections.length > 1"
             type="button"
-            class="ml-auto flex min-h-[2.625rem] shrink-0 items-center rounded-md border border-[var(--reader-line)] px-3 text-sm text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-ink)]"
+            class="flex min-h-[2.625rem] shrink-0 items-center rounded-md border border-[var(--reader-line)] px-2.5 text-sm text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-ink)]"
             :title="allCollapsed ? '展开所有分组' : '折叠所有分组后可拖动调整系列顺序'"
             @click="toggleAllSections"
           >
@@ -459,30 +445,63 @@ function formatDate(date: string) {
         </div>
       </div>
 
-      <ArchiveFilters
-        v-if="seriesOptions.length"
-        class="mt-4"
-        label="系列筛选"
-        all-label="全部系列"
-        :total="allPosts.length"
-        :options="seriesOptions"
-        :selected="activeSeries"
-        @toggle="toggleSeries"
-        @clear="activeSeries = []"
-      />
-      <ArchiveFilters
-        v-if="allTags.length"
-        :class="seriesOptions.length ? 'mt-2' : 'mt-4'"
-        label="标签筛选"
-        all-label="全部标签"
-        :total="allPosts.length"
-        :options="allTags"
-        :selected="activeTags"
-        @toggle="toggleTag"
-        @clear="activeTags = []"
-      />
+      <div v-if="seriesOptions.length || allTags.length" class="mt-2.5 flex items-start justify-end gap-2 border-y border-[var(--reader-line)] py-2 sm:gap-4">
+        <ArchiveFilters
+          v-if="seriesOptions.length"
+          class="min-w-0 flex-1 py-1"
+          label="系列筛选"
+          all-label="全部系列"
+          :options="seriesOptions"
+          :selected="activeSeries"
+          @toggle="toggleSeries"
+          @clear="activeSeries = []"
+        />
+        <button
+          v-if="allTags.length"
+          type="button"
+          aria-label="标签筛选"
+          :aria-expanded="tagFiltersOpen"
+          aria-controls="archive-tag-filters"
+          class="flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-[var(--reader-line)] px-2.5 text-sm transition-colors hover:text-[var(--reader-ink)]"
+          :class="tagFiltersOpen || activeTags.length ? 'bg-[var(--reader-surface)] text-[var(--reader-ink)]' : 'text-[var(--reader-muted)]'"
+          @click="tagFiltersOpen = !tagFiltersOpen"
+        >
+          标签
+          <svg aria-hidden="true" class="size-3.5" :class="tagFiltersOpen && 'rotate-180'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="m4 6 4 4 4-4" />
+          </svg>
+        </button>
+      </div>
 
-      <div v-if="displayedSections.length" class="mt-5 space-y-7">
+      <div v-if="allTags.length" id="archive-tag-filters" :hidden="!tagFiltersOpen">
+        <ArchiveFilters
+          v-if="tagFiltersOpen"
+          class="mt-2 max-h-48 overflow-y-auto rounded-md border border-[var(--reader-line)] bg-[var(--reader-surface)] px-3 py-2"
+          label="标签筛选"
+          all-label="全部标签"
+          :compact="false"
+          :options="allTags"
+          :selected="activeTags"
+          @toggle="toggleTag"
+          @clear="activeTags = []"
+        />
+      </div>
+
+      <div v-if="selectedFilters.length" aria-label="已选筛选" role="group" class="mt-2 flex flex-wrap gap-1.5">
+        <button
+          v-for="filter in selectedFilters"
+          :key="filter.key"
+          type="button"
+          class="tag-text inline-flex max-w-full items-center gap-1 rounded-sm border border-[var(--reader-line)] bg-[var(--reader-surface)] px-2 py-0.5 text-[13px] leading-5 text-[var(--reader-ink)] transition-colors hover:border-[var(--reader-accent)] hover:text-[var(--reader-accent)]"
+          :aria-label="`取消筛选 ${filter.label}`"
+          @click="filter.remove()"
+        >
+          <span class="truncate">{{ filter.label }}</span>
+          <span aria-hidden="true" class="text-sm leading-none opacity-60">×</span>
+        </button>
+      </div>
+
+      <div v-if="displayedSections.length" class="mt-4 space-y-7">
         <section
           v-for="section in displayedSections"
           :key="section.key"
@@ -619,7 +638,7 @@ function formatDate(date: string) {
                 <span class="min-w-0 flex-1">
                   <NuxtLink
                     :to="`/blog/${row.post.slug}`"
-                    class="reader-display block text-[15px] font-semibold leading-snug transition-colors after:absolute after:inset-0 after:content-[''] group-hover:text-[var(--reader-accent)]"
+                    class="reader-display block break-words text-[15px] font-semibold leading-snug transition-colors after:absolute after:inset-0 after:content-[''] group-hover:text-[var(--reader-accent)]"
                   >
                     {{ row.post.title }}
                   </NuxtLink>
@@ -637,16 +656,23 @@ function formatDate(date: string) {
                   >
                     命中章节 · {{ row.post.matchedHeading.text }}
                   </NuxtLink>
-                  <span class="mt-1 flex flex-wrap items-center gap-x-3 text-xs tabular-nums text-[var(--reader-muted)] sm:hidden">
-                    <time :datetime="row.post.createdAt">{{ formatDate(row.post.createdAt) }}</time>
-                    <span>{{ row.post.readingTime ?? 1 }} 分钟</span>
+                  <span
+                    class="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-xs tabular-nums text-[var(--reader-muted)] lg:hidden"
+                    :class="!row.topic && !row.position && 'sm:hidden'"
+                  >
+                    <time class="shrink-0 sm:hidden" :datetime="row.post.createdAt">{{ formatDate(row.post.createdAt) }}</time>
+                    <span class="shrink-0 sm:hidden">{{ row.post.readingTime ?? 1 }} 分钟</span>
+                    <span v-if="row.topic || row.position" class="inline-flex min-w-0 max-w-full items-baseline gap-1.5">
+                      <span v-if="row.topic" class="min-w-0 truncate" :title="row.topic.title">{{ row.topic.title }}</span>
+                      <span v-if="row.position" class="shrink-0">{{ row.position.index }}/{{ row.position.total }}</span>
+                    </span>
                   </span>
                 </span>
                 <template v-if="section.hasTopic">
-                  <span v-if="row.topic" class="hidden w-60 shrink-0 truncate text-xs text-[var(--reader-muted)] lg:block" :title="row.topic.title">
+                  <span v-if="row.topic" class="archive-topic-column hidden shrink-0 truncate text-xs text-[var(--reader-muted)] lg:block" :title="row.topic.title">
                     {{ row.topic.title }}
                   </span>
-                  <span v-else class="hidden w-60 shrink-0 lg:block" aria-hidden="true"></span>
+                  <span v-else class="archive-topic-column hidden shrink-0 lg:block" aria-hidden="true"></span>
                 </template>
                 <template v-if="section.hasPosition">
                   <span v-if="row.position" class="hidden w-12 shrink-0 text-right text-xs tabular-nums text-[var(--reader-muted)] lg:block">
@@ -699,6 +725,10 @@ function formatDate(date: string) {
 
 .archive-list {
   border-top: 1px solid var(--reader-line);
+}
+
+.archive-topic-column {
+  width: clamp(9rem, 14vw, 13rem);
 }
 
 /* 折叠箭头：展开朝下，收起朝右 */

@@ -198,7 +198,6 @@ interface ArchiveRow {
 interface ArchiveSection {
   key: string
   title: string
-  group?: ArticleGroup
   rows: ArchiveRow[]
   latest: number
 }
@@ -292,7 +291,6 @@ const sections = computed<ArchiveSection[]>(() => {
       section = {
         key,
         title: series?.title ?? INDEPENDENT_LABEL,
-        group: series ? articleGroups.value.byKey.get(series.groupKey) : undefined,
         rows: [],
         latest: 0,
       }
@@ -498,7 +496,7 @@ function formatDate(date: string) {
         </button>
       </div>
 
-      <div v-if="displayedSections.length" class="mt-4 space-y-7">
+      <div v-if="displayedSections.length" class="mt-4 space-y-4">
         <section
           v-for="section in displayedSections"
           :key="section.key"
@@ -510,10 +508,10 @@ function formatDate(date: string) {
           @dragover="dragSectionOver($event, section.key)"
           @drop.prevent="dropSection(section.key)"
         >
-          <header v-if="!query" class="archive-section-head flex items-start gap-3 pb-3">
+          <header v-if="!query" class="archive-section-head flex items-start gap-2 pb-1.5">
             <button
               type="button"
-              class="group/head flex min-w-0 max-w-full items-start gap-2 text-left"
+              class="group/head flex min-h-6 min-w-0 max-w-full items-start gap-1.5 py-0.5 text-left"
               :class="collapsedSections.has(section.key) ? 'flex-none' : 'flex-1'"
               :aria-expanded="!collapsedSections.has(section.key)"
               :aria-controls="`section-${section.key}`"
@@ -521,7 +519,7 @@ function formatDate(date: string) {
             >
               <svg
                 aria-hidden="true"
-                class="archive-section-chevron mt-1 h-3.5 w-3.5 shrink-0 text-[var(--reader-muted)]"
+                class="archive-section-chevron mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--reader-muted)]"
                 :class="collapsedSections.has(section.key) && 'is-collapsed'"
                 viewBox="0 0 16 16"
                 fill="none"
@@ -530,18 +528,16 @@ function formatDate(date: string) {
               >
                 <path d="m4 6 4 4 4-4" />
               </svg>
-              <span class="min-w-0 flex-1">
-                <span class="reader-display block text-base font-bold leading-snug transition-colors group-hover/head:text-[var(--reader-accent)]">{{ section.title }}</span>
-                <span class="mt-1 block text-[11px] tracking-[0.12em] text-[var(--reader-muted)]">
-                  {{ section.group ? '系列' : '未归入系列' }} · <span class="tabular-nums">{{ section.rows.length }} 篇</span>
-                </span>
+              <span class="min-w-0 flex-1 break-words leading-snug">
+                <span class="reader-display text-[15px] font-bold transition-colors group-hover/head:text-[var(--reader-accent)]">{{ section.title }}</span>
+                <span class="ml-2 whitespace-nowrap text-xs tabular-nums text-[var(--reader-muted)]">{{ section.rows.length }} 篇</span>
               </span>
             </button>
             <button
               v-if="!selectedSeries.size && section.key !== UNSECTIONED_KEY && collapsedSections.has(section.key)"
               type="button"
               draggable="true"
-              class="section-drag hidden shrink-0 cursor-grab self-center rounded p-1.5 text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-ink)] active:cursor-grabbing lg:block"
+              class="section-drag hidden shrink-0 cursor-grab self-center rounded p-1 text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-ink)] active:cursor-grabbing lg:block"
               aria-label="拖动调整系列顺序"
               title="拖动调整系列顺序"
               @click.stop

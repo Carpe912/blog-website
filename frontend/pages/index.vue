@@ -650,9 +650,6 @@ function formatDate(date: string) {
                         #{{ tag.name }}
                       </button>
                     </span>
-                    <small v-if="row.topic" class="reader-display ml-2 inline-block max-w-[calc(100%_-_0.5rem)] align-baseline text-xs text-[var(--reader-muted)]">
-                      {{ row.topic.title }}
-                    </small>
                   </div>
                   <span v-if="row.position && !showSeriesNumber" class="mt-1 block break-words text-xs tabular-nums text-[var(--reader-muted)]">
                     {{ row.position.title }} · <span class="whitespace-nowrap">{{ formatSeriesPosition(row.position) }}</span>
@@ -672,6 +669,9 @@ function formatDate(date: string) {
                     命中章节 · {{ row.post.matchedHeading.text }}
                   </NuxtLink>
                 </div>
+                <small v-if="row.topic" class="reader-display max-w-[30%] shrink-0 break-words text-right text-xs leading-snug text-[var(--reader-muted)] sm:max-w-44">
+                  {{ row.topic.title }}
+                </small>
               </li>
             </ul>
           </div>

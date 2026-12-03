@@ -37,6 +37,7 @@ const listRows = computed(() => Array.from(topicGroups.value, ([key, rows]) => {
     row,
     id: index === 0 ? undefined : `${listId}-${row.post.id}`,
     disclosure: index === 0 && controls ? { key, expanded, count: rows.length, controls } : undefined,
+    collapsed: index === 0 && rows.length > 1 && !expanded,
     visible: index === 0 || expanded,
     showTopic: index === 0,
   }))
@@ -55,12 +56,13 @@ function formatSeriesPosition({ index, total }: ArticlePosition) {
 <template>
   <ul class="archive-list">
     <li
-      v-for="{ row, id, disclosure, visible, showTopic } in listRows"
+      v-for="{ row, id, disclosure, collapsed, visible, showTopic } in listRows"
       v-show="visible"
       :key="row.post.id"
       :id="id"
       class="archive-row group relative flex items-baseline gap-2 border-b border-[var(--reader-line)] px-2 py-3 sm:gap-3 sm:px-2.5"
-      :class="disclosure && !disclosure.expanded && 'archive-topic-stack'"
+      :class="collapsed && 'archive-topic-stack'"
+      @click="collapsed && disclosure && toggleTopic(disclosure.key)"
     >
       <span v-if="row.position && showSeriesNumber" class="w-[7ch] shrink-0 whitespace-nowrap text-xs tabular-nums text-[var(--reader-muted)]">
         <span aria-hidden="true">{{ formatSeriesPosition(row.position) }}</span>
@@ -68,38 +70,46 @@ function formatSeriesPosition({ index, total }: ArticlePosition) {
       </span>
       <div class="min-w-0 flex-1">
         <div class="break-words leading-snug">
+          <span v-if="collapsed" class="reader-display text-[15px] font-semibold">
+            {{ row.post.title }}
+          </span>
           <NuxtLink
+            v-else
             :to="`/blog/${row.post.slug}`"
             class="reader-display text-[15px] font-semibold transition-colors after:absolute after:inset-0 after:content-[''] group-hover:text-[var(--reader-accent)]"
           >
             {{ row.post.title }}
           </NuxtLink>
           <span v-if="row.post.tags?.length" role="group" aria-label="文章标签" class="reader-display">
-            <button
-              v-for="tag in row.post.tags"
-              :key="tag.id"
-              type="button"
-              class="relative z-10 ml-2 inline-block max-w-[calc(100%_-_0.5rem)] break-words align-baseline text-xs transition-colors hover:text-[var(--reader-accent)]"
-              :class="activeTags.includes(tag.name) ? 'font-medium text-[var(--reader-accent)]' : 'text-[var(--reader-muted)]'"
-              :aria-pressed="activeTags.includes(tag.name)"
-              @click="emit('toggleTag', tag.name)"
-            >
-              #{{ tag.name }}
-            </button>
+            <template v-for="tag in row.post.tags" :key="tag.id">
+              <span v-if="collapsed" class="ml-2 inline-block max-w-[calc(100%_-_0.5rem)] break-words align-baseline text-xs text-[var(--reader-muted)]">
+                #{{ tag.name }}
+              </span>
+              <button
+                v-else
+                type="button"
+                class="relative z-10 ml-2 inline-block max-w-[calc(100%_-_0.5rem)] break-words align-baseline text-xs transition-colors hover:text-[var(--reader-accent)]"
+                :class="activeTags.includes(tag.name) ? 'font-medium text-[var(--reader-accent)]' : 'text-[var(--reader-muted)]'"
+                :aria-pressed="activeTags.includes(tag.name)"
+                @click="emit('toggleTag', tag.name)"
+              >
+                #{{ tag.name }}
+              </button>
+            </template>
           </span>
         </div>
         <span v-if="row.position && !showSeriesNumber" class="mt-1 block break-words text-xs tabular-nums text-[var(--reader-muted)]">
           {{ row.position.title }} · <span class="whitespace-nowrap">{{ formatSeriesPosition(row.position) }}</span>
         </span>
         <PostAssociationButton
-          v-if="row.post.associatedCount"
+          v-if="!collapsed && row.post.associatedCount"
           :post-id="row.post.id"
           :count="row.post.associatedCount"
           :title="row.post.title"
           class="mr-3"
         />
         <NuxtLink
-          v-if="row.post.matchedHeading"
+          v-if="!collapsed && row.post.matchedHeading"
           :to="{ path: `/blog/${row.post.slug}`, hash: `#${row.post.matchedHeading.id}` }"
           class="relative z-10 mt-1 inline-block max-w-full break-words text-sm text-[var(--reader-accent)] hover:underline"
         >
@@ -113,7 +123,7 @@ function formatSeriesPosition({ index, total }: ArticlePosition) {
         :aria-expanded="disclosure.expanded"
         :aria-controls="disclosure.controls"
         :aria-label="`${disclosure.expanded ? '收起' : '展开'}专题 ${row.topic.title}，${disclosure.count} 篇文章`"
-        @click="toggleTopic(disclosure.key)"
+        @click.stop="toggleTopic(disclosure.key)"
       >
         <span class="min-w-0 break-words">
           <span class="reader-display">{{ row.topic.title }}</span>
@@ -157,6 +167,7 @@ function formatSeriesPosition({ index, total }: ArticlePosition) {
   border-radius: 6px;
   background: var(--reader-surface);
   box-shadow: inset 0 0 0 1px var(--archive-stack-edge);
+  cursor: pointer;
 }
 
 .archive-topic-stack::before,

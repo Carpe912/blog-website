@@ -59,7 +59,7 @@ function formatSeriesPosition({ index, total }: ArticlePosition) {
       v-show="visible"
       :key="row.post.id"
       :id="id"
-      class="archive-row group relative flex items-baseline gap-2 border-b border-[var(--reader-line)] py-3 sm:gap-3"
+      class="archive-row group relative flex items-baseline gap-2 border-b border-[var(--reader-line)] px-2 py-3 sm:gap-3 sm:px-2.5"
       :class="disclosure && !disclosure.expanded && 'archive-topic-stack'"
     >
       <span v-if="row.position && showSeriesNumber" class="w-[7ch] shrink-0 whitespace-nowrap text-xs tabular-nums text-[var(--reader-muted)]">
@@ -109,7 +109,7 @@ function formatSeriesPosition({ index, total }: ArticlePosition) {
       <button
         v-if="row.topic && disclosure"
         type="button"
-        class="archive-topic-toggle relative z-10 flex min-h-7 max-w-[38%] shrink-0 items-center gap-1 rounded-sm text-right text-xs leading-snug text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--reader-accent)] sm:max-w-56"
+        class="archive-topic-toggle archive-topic-width relative z-10 flex min-h-7 shrink-0 items-center gap-2 rounded-sm text-right text-xs leading-snug text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-accent)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--reader-accent)]"
         :aria-expanded="disclosure.expanded"
         :aria-controls="disclosure.controls"
         :aria-label="`${disclosure.expanded ? '收起' : '展开'}专题 ${row.topic.title}，${disclosure.count} 篇文章`"
@@ -119,19 +119,22 @@ function formatSeriesPosition({ index, total }: ArticlePosition) {
           <span class="reader-display">{{ row.topic.title }}</span>
           <span class="ml-1 whitespace-nowrap tabular-nums">{{ disclosure.count }} 篇</span>
         </span>
-        <svg
-          aria-hidden="true"
-          class="size-3.5 shrink-0 motion-safe:transition-transform"
-          :class="disclosure.expanded && 'rotate-180'"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-        >
-          <path d="m4 6 4 4 4-4" />
-        </svg>
+        <span class="flex shrink-0 items-center gap-0.5 whitespace-nowrap font-medium text-[var(--reader-accent)]">
+          {{ disclosure.expanded ? '收起' : '展开' }}
+          <svg
+            aria-hidden="true"
+            class="size-3 shrink-0 motion-safe:transition-transform"
+            :class="disclosure.expanded && 'rotate-180'"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          >
+            <path d="m4 6 4 4 4-4" />
+          </svg>
+        </span>
       </button>
-      <small v-else-if="row.topic && showTopic" class="reader-display max-w-[30%] shrink-0 break-words text-right text-xs leading-snug text-[var(--reader-muted)] sm:max-w-44">
+      <small v-else-if="row.topic && showTopic" class="archive-topic-width reader-display shrink-0 break-words text-right text-xs leading-snug text-[var(--reader-muted)]">
         {{ row.topic.title }}
       </small>
     </li>
@@ -143,23 +146,36 @@ function formatSeriesPosition({ index, total }: ArticlePosition) {
   border-top: 1px solid var(--reader-line);
 }
 
+.archive-topic-width {
+  max-width: min(46%, 17rem);
+}
+
 .archive-topic-stack {
-  margin-bottom: 7px;
+  --archive-stack-edge: color-mix(in srgb, var(--reader-line) 72%, var(--reader-accent));
+  margin-block: 4px 14px;
+  border-bottom-color: var(--archive-stack-edge);
+  border-radius: 6px;
+  background: var(--reader-surface);
+  box-shadow: inset 0 0 0 1px var(--archive-stack-edge);
 }
 
 .archive-topic-stack::before,
 .archive-topic-stack::after {
   position: absolute;
   inset-inline: 8px;
-  bottom: -4px;
-  border-bottom: 1px solid var(--reader-line);
+  top: 100%;
+  height: 6px;
+  border: 1px solid var(--archive-stack-edge);
+  border-top: 0;
+  border-radius: 0 0 4px 4px;
+  background: var(--reader-surface);
   pointer-events: none;
   content: '';
 }
 
 .archive-topic-stack::after {
   inset-inline: 16px;
-  bottom: -7px;
+  top: calc(100% + 6px);
 }
 
 @media (pointer: coarse) {

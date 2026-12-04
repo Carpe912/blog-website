@@ -33,16 +33,19 @@ watch(content, (element, _, onCleanup) => {
     >
       <div ref="content" class="doc-body annotation-content" v-html="html" />
     </div>
-    <button
-      v-if="overflowing"
-      type="button"
-      class="annotation-disclosure"
-      :aria-controls="contentId"
-      :aria-expanded="expanded"
-      @click="expanded = !expanded"
-    >
-      {{ expanded ? '收起' : '查看全部' }}
-    </button>
+    <div v-if="overflowing || $slots.actions" class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+      <button
+        v-if="overflowing"
+        type="button"
+        class="annotation-disclosure"
+        :aria-controls="contentId"
+        :aria-expanded="expanded"
+        @click="expanded = !expanded"
+      >
+        {{ expanded ? '收起' : '查看全部' }}
+      </button>
+      <slot name="actions" />
+    </div>
   </div>
 </template>
 
@@ -56,7 +59,7 @@ watch(content, (element, _, onCleanup) => {
 }
 
 .annotation-disclosure {
-  @apply mt-1 min-h-9 text-sm font-medium underline-offset-4 hover:underline;
+  @apply min-h-9 text-sm font-medium underline-offset-4 hover:underline;
   color: var(--reader-accent);
 }
 </style>

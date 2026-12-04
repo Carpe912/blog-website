@@ -478,7 +478,7 @@ watch(() => props.article, (article, _, onCleanup) => {
       aria-labelledby="article-annotations-title"
       @cancel.prevent="!busy && closePanel()"
     >
-      <header class="flex items-start justify-between gap-3 border-b border-[var(--reader-line)] px-3 py-2">
+      <header class="flex items-start justify-between gap-3 border-b border-[var(--reader-line)] bg-[var(--reader-surface)] p-3">
         <div>
           <h2 id="article-annotations-title" class="reader-display text-xl font-bold">
             {{ draft ? (draft.revision ? '编辑批注' : '添加批注') : '我的批注' }}
@@ -490,7 +490,7 @@ watch(() => props.article, (article, _, onCleanup) => {
         </button>
       </header>
 
-      <div ref="panelBody" class="min-h-0 overflow-y-auto overscroll-contain px-3 py-2">
+      <div ref="panelBody" class="min-h-0 overflow-y-auto overscroll-contain p-3">
         <p v-if="message" role="status" class="mb-3 text-sm">{{ message }}</p>
         <div v-if="!token" class="space-y-3">
           <p class="text-sm">登录后台后即可保存和查看批注。</p>
@@ -517,13 +517,13 @@ watch(() => props.article, (article, _, onCleanup) => {
           <button type="button" class="annotation-trigger" @click="loadNotes">重试</button>
         </div>
         <p v-else-if="!notes.length" class="text-sm">选中正文中的文字，再点击「添加批注」。</p>
-        <ul v-else class="divide-y divide-[var(--reader-line)]">
+        <ul v-else class="space-y-3">
           <li
             v-for="(note, index) in orderedNotes"
             :id="'article-note-' + note.id"
             :key="note.id"
             tabindex="-1"
-            class="annotation-card min-w-0 py-3 first:pt-0 last:pb-0"
+            class="annotation-card min-w-0 rounded-lg border border-[var(--reader-line)] bg-[var(--reader-paper)] p-3"
             :data-active="activeNoteId === note.id ? '' : undefined"
           >
             <div class="flex items-start gap-2">
@@ -539,13 +539,51 @@ watch(() => props.article, (article, _, onCleanup) => {
               </button>
               <blockquote v-else class="annotation-title text-[var(--reader-muted)]">{{ note.quote }}</blockquote>
             </div>
-            <ArticleAnnotationContent :html="note.content" />
-            <div class="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
-              <button v-if="ranges.has(note.id)" type="button" class="annotation-text-action" @click="jumpTo(note)">定位到原文</button>
-              <span v-else class="text-[var(--reader-muted)]">原文位置已变更</span>
-              <button type="button" class="annotation-text-action" :disabled="busy" @click="edit(note)">编辑</button>
-              <button type="button" class="annotation-text-action" :disabled="busy" @click="remove(note)">删除</button>
-            </div>
+            <ArticleAnnotationContent :html="note.content">
+              <template #actions>
+                <div class="ml-auto flex flex-wrap items-center justify-end gap-1">
+                  <button
+                    v-if="ranges.has(note.id)"
+                    type="button"
+                    class="annotation-action annotation-action-locate"
+                    aria-label="定位到原文"
+                    title="定位到原文"
+                    @click="jumpTo(note)"
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <circle cx="12" cy="12" r="7" />
+                      <path d="M12 2v5m0 10v5M2 12h5m10 0h5" />
+                      <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
+                    </svg>
+                  </button>
+                  <span v-else class="mr-1 text-xs text-[var(--reader-muted)]">原文位置已变更</span>
+                  <button
+                    type="button"
+                    class="annotation-action"
+                    aria-label="编辑"
+                    title="编辑"
+                    :disabled="busy"
+                    @click="edit(note)"
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="m14.5 5.5 4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20Z" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    class="annotation-action annotation-action-delete"
+                    aria-label="删除"
+                    title="删除"
+                    :disabled="busy"
+                    @click="remove(note)"
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M4 7h16m-5 0V4H9v3m-3 0 1 13h10l1-13m-8 4v5m4-5v5" />
+                    </svg>
+                  </button>
+                </div>
+              </template>
+            </ArticleAnnotationContent>
           </li>
         </ul>
       </div>
@@ -576,7 +614,7 @@ watch(() => props.article, (article, _, onCleanup) => {
 
 .annotation-primary:disabled,
 .annotation-trigger:disabled,
-.annotation-text-action:disabled,
+.annotation-action:disabled,
 .annotation-close:disabled {
   opacity: 0.55;
 }
@@ -586,9 +624,39 @@ watch(() => props.article, (article, _, onCleanup) => {
   border: 1px solid var(--reader-line);
 }
 
-.annotation-text-action {
-  @apply min-h-9 underline-offset-4 hover:underline;
+.annotation-close:hover:not(:disabled) {
+  border-color: var(--reader-accent);
   color: var(--reader-accent);
+}
+
+.annotation-card[data-active] {
+  border-color: color-mix(in srgb, var(--reader-accent) 58%, var(--reader-line));
+}
+
+.annotation-action {
+  @apply grid size-7 shrink-0 place-items-center rounded-md transition-colors disabled:cursor-not-allowed;
+  color: var(--reader-muted);
+}
+
+.annotation-action svg {
+  @apply size-4;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.annotation-action-locate {
+  color: var(--reader-accent);
+}
+
+.annotation-action-delete {
+  @apply text-red-700 dark:text-red-300;
+}
+
+.annotation-action:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 13%, var(--reader-paper));
 }
 
 .annotation-selection {
@@ -610,6 +678,7 @@ watch(() => props.article, (article, _, onCleanup) => {
     inset: auto auto calc(1rem + env(safe-area-inset-bottom)) 50% !important;
   }
   .annotation-selection button { min-height: 44px; }
+  .annotation-action { @apply size-9; }
 }
 
 .annotation-dialog {

@@ -77,7 +77,7 @@ function relatedDate(date: string) {
   >
     <div id="article-toc-sidebar" class="article-toc-column" />
     <div class="article-main reader-column pb-20">
-      <header class="border-b border-[var(--reader-line)] pb-7 pt-10 sm:pb-9 sm:pt-14">
+      <header class="border-b border-[var(--reader-line)] pb-7 sm:pb-9">
         <div class="flex items-center justify-between gap-3">
           <NuxtLink to="/" class="inline-flex min-h-10 items-center gap-2 text-sm font-medium text-[var(--reader-accent)] hover:underline">
             <span aria-hidden="true">←</span> 全部文章

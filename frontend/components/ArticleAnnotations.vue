@@ -478,7 +478,7 @@ watch(() => props.article, (article, _, onCleanup) => {
       aria-labelledby="article-annotations-title"
       @cancel.prevent="!busy && closePanel()"
     >
-      <header class="flex items-start justify-between gap-4 border-b border-[var(--reader-line)] px-4 py-3 sm:px-5">
+      <header class="flex items-start justify-between gap-3 border-b border-[var(--reader-line)] px-3 py-2">
         <div>
           <h2 id="article-annotations-title" class="reader-display text-xl font-bold">
             {{ draft ? (draft.revision ? '编辑批注' : '添加批注') : '我的批注' }}
@@ -490,7 +490,7 @@ watch(() => props.article, (article, _, onCleanup) => {
         </button>
       </header>
 
-      <div ref="panelBody" class="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+      <div ref="panelBody" class="min-h-0 overflow-y-auto overscroll-contain px-3 py-2">
         <p v-if="message" role="status" class="mb-3 text-sm">{{ message }}</p>
         <div v-if="!token" class="space-y-3">
           <p class="text-sm">登录后台后即可保存和查看批注。</p>
@@ -517,21 +517,30 @@ watch(() => props.article, (article, _, onCleanup) => {
           <button type="button" class="annotation-trigger" @click="loadNotes">重试</button>
         </div>
         <p v-else-if="!notes.length" class="text-sm">选中正文中的文字，再点击「添加批注」。</p>
-        <ul v-else class="space-y-3">
+        <ul v-else class="divide-y divide-[var(--reader-line)]">
           <li
             v-for="(note, index) in orderedNotes"
             :id="'article-note-' + note.id"
             :key="note.id"
             tabindex="-1"
-            class="annotation-card"
+            class="annotation-card min-w-0 py-3 first:pt-0 last:pb-0"
             :data-active="activeNoteId === note.id ? '' : undefined"
           >
-            <div class="flex items-start gap-2.5">
+            <div class="flex items-start gap-2">
               <span class="annotation-number" :aria-label="`批注 ${index + 1}`">{{ index + 1 }}</span>
-              <blockquote class="annotation-quote min-w-0">{{ note.quote }}</blockquote>
+              <button
+                v-if="ranges.has(note.id)"
+                type="button"
+                class="annotation-title text-[var(--reader-accent)] hover:underline focus-visible:underline"
+                title="定位到原文"
+                @click="jumpTo(note)"
+              >
+                {{ note.quote }}
+              </button>
+              <blockquote v-else class="annotation-title text-[var(--reader-muted)]">{{ note.quote }}</blockquote>
             </div>
-            <div class="doc-body annotation-content mt-3" v-html="note.content" />
-            <div class="mt-3 flex flex-wrap items-center gap-x-4 text-sm">
+            <div class="doc-body annotation-content mt-2" v-html="note.content" />
+            <div class="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
               <button v-if="ranges.has(note.id)" type="button" class="annotation-text-action" @click="jumpTo(note)">定位到原文</button>
               <span v-else class="text-[var(--reader-muted)]">原文位置已变更</span>
               <button type="button" class="annotation-text-action" :disabled="busy" @click="edit(note)">编辑</button>
@@ -656,16 +665,8 @@ watch(() => props.article, (article, _, onCleanup) => {
   color: var(--reader-paper);
 }
 
-.annotation-card {
-  min-width: 0;
-  padding: 0.75rem;
-  border: 1px solid var(--reader-line);
-  border-radius: 0.5rem;
-}
-
-.annotation-card[data-active] {
-  border-color: var(--reader-accent);
-  background: var(--reader-surface);
+.annotation-title {
+  @apply line-clamp-3 min-w-0 break-words text-left text-sm;
 }
 
 .annotation-sidebar .annotation-content {

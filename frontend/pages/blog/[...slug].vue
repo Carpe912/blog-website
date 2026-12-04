@@ -71,10 +71,12 @@ function relatedDate(date: string) {
 <template>
   <div
     v-if="post"
+    class="article-layout"
     :class="{ 'article-with-toc': headings.length, 'article-with-annotations': annotationsSidebarOpen }"
-    :style="{ '--toc-w': `${tocWidth}px` }"
+    :style="{ '--toc-w': `${tocWidth || 44}px` }"
   >
-    <div class="reader-column pb-20">
+    <div id="article-toc-sidebar" class="article-toc-column" />
+    <div class="article-main reader-column pb-20">
       <header class="border-b border-[var(--reader-line)] pb-7 pt-10 sm:pb-9 sm:pt-14">
         <div class="flex items-center justify-between gap-3">
           <NuxtLink to="/" class="inline-flex min-h-10 items-center gap-2 text-sm font-medium text-[var(--reader-accent)] hover:underline">
@@ -119,7 +121,6 @@ function relatedDate(date: string) {
         v-if="headings.length"
         :headings="headings"
         :active-id="activeId"
-        :compact="annotationsSidebarOpen"
         @update:width="tocWidth = $event"
       />
 
@@ -165,36 +166,61 @@ function relatedDate(date: string) {
         </ul>
       </section>
     </div>
-    <div id="article-annotation-sidebar" class="article-annotation-sidebar" />
+    <div class="article-annotation-column">
+      <div id="article-annotation-sidebar" class="article-annotation-sidebar" />
+    </div>
   </div>
 </template>
 
 <style scoped>
-@media (min-width: 1280px) {
-  .article-with-toc:not(.article-with-annotations) { padding-left: var(--toc-w); }
+.article-layout {
+  --article-left-width: 0px;
+  --article-right-width: 0px;
+  display: grid;
+  grid-template-columns: var(--article-left-width) minmax(0, 1fr) var(--article-right-width);
+  min-height: 100dvh;
 }
 
-@media (min-width: 1536px) {
-  .article-with-toc { padding-left: var(--toc-w); }
+.article-main {
+  grid-area: 1 / 2;
 }
 
 .article-with-annotations {
-  display: grid;
-  grid-template-columns: minmax(0, 51rem) clamp(17rem, 32vw, 27rem);
-  justify-content: center;
-  padding-right: clamp(1rem, 2vw, 2rem);
+  --article-right-width: clamp(17rem, 27vw, 28rem);
+}
+
+.article-toc-column,
+.article-annotation-column {
+  display: none;
+  min-width: 0;
+  background: color-mix(in srgb, var(--reader-surface) 45%, var(--reader-paper));
+}
+
+.article-with-annotations .article-annotation-column {
+  display: block;
+  grid-area: 1 / 3;
+  border-inline-start: 1px solid var(--reader-line);
 }
 
 .article-annotation-sidebar {
-  display: none;
+  position: sticky;
+  top: 0;
+  z-index: 1;
 }
 
-.article-with-annotations .article-annotation-sidebar {
-  position: sticky;
-  top: 1rem;
-  display: block;
-  min-width: 0;
-  align-self: start;
-  margin-top: 1rem;
+@media (min-width: 1280px) {
+  .article-with-toc {
+    --article-left-width: min(var(--toc-w), 33vw);
+  }
+
+  .article-with-toc.article-with-annotations {
+    --article-left-width: min(var(--toc-w), 23vw);
+  }
+
+  .article-with-toc .article-toc-column {
+    display: block;
+    grid-area: 1 / 1;
+    border-inline-end: 1px solid var(--reader-line);
+  }
 }
 </style>

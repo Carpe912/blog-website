@@ -4,7 +4,7 @@
  *
  * 交互：
  *  - 拖拽右侧手柄调宽度（200~480），拖到 200 以下松手自动折叠
- *  - 折叠后在屏幕左侧边缘显示展开按钮，点一下恢复
+ *  - 折叠后可从左侧窄栏展开
  *  - 标题被截断时，鼠标移上去浮层显示完整文字
  *  - 宽度与折叠状态记在 localStorage，重进保持
  */
@@ -13,7 +13,6 @@ import { DEFAULT_TOC_WIDTH, type TocHeading } from '~/composables/useToc'
 defineProps<{
   headings: TocHeading[]
   activeId: string
-  compact?: boolean
 }>()
 
 /** 通知父级当前占用的宽度（折叠时为 0），用于正文让位 */
@@ -29,6 +28,7 @@ const width = ref(DEFAULT_TOC_WIDTH)
 const collapsed = ref(false)
 const dragging = ref(false)
 const mobileToc = ref<HTMLDetailsElement | null>(null)
+const sidebar = ref<HTMLElement | null>(null)
 
 const tip = reactive({ visible: false, text: '', top: 0, left: 0 })
 
@@ -54,7 +54,7 @@ let startWidth = 0
 function startDrag(e: PointerEvent) {
   dragging.value = true
   startX = e.clientX
-  startWidth = width.value
+  startWidth = sidebar.value?.getBoundingClientRect().width ?? width.value
   window.addEventListener('pointermove', onDragMove)
   window.addEventListener('pointerup', endDrag)
   window.addEventListener('pointercancel', endDrag)
@@ -128,8 +128,7 @@ onBeforeUnmount(() => {
 <template>
   <details
     ref="mobileToc"
-    class="toc-text mt-5 rounded-md border border-[var(--reader-line)]"
-    :class="compact ? '2xl:hidden' : 'xl:hidden'"
+    class="toc-text mt-5 rounded-md border border-[var(--reader-line)] xl:hidden"
   >
     <summary class="cursor-pointer px-4 py-3 text-[15px] font-medium text-[var(--reader-muted)]">目录</summary>
     <nav aria-label="文章目录" class="grid gap-1 border-t border-[var(--reader-line)] px-4 py-2">
@@ -150,93 +149,88 @@ onBeforeUnmount(() => {
     </nav>
   </details>
 
-  <!-- 折叠状态：左侧边缘的展开按钮 -->
-  <button
-    v-if="collapsed"
-    type="button"
-    class="fixed left-0 top-1/2 z-30 hidden h-14 w-6 -translate-y-1/2 items-center justify-center
-           rounded-r-md border border-l-0 border-[var(--reader-line)] bg-[var(--reader-paper)] text-[var(--reader-muted)]
-           transition-colors hover:text-[var(--reader-accent)]"
-    :class="compact ? '2xl:flex' : 'xl:flex'"
-    title="展开目录"
-    aria-label="展开目录"
-    @click="expand"
-  >
-    <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-      stroke-linecap="round" stroke-linejoin="round">
-      <path d="M9 5l7 7-7 7" />
-    </svg>
-  </button>
-
-  <!-- 展开状态：可调宽度的目录栏 -->
-  <div
-    v-if="!collapsed"
-    class="fixed bottom-6 left-0 top-24 z-30 hidden"
-    :class="compact ? '2xl:block' : 'xl:block'"
-    :style="{ width: width + 'px' }"
-  >
-    <aside
-      class="toc-text h-full overflow-y-auto border-r border-[var(--reader-line)] bg-[var(--reader-paper)] px-6 py-2"
-      @scroll="hideTip"
-    >
-      <div class="mb-3 flex items-center justify-between">
-        <p class="text-[15px] font-semibold text-[var(--reader-ink)]">
-          目录
-        </p>
+  <ClientOnly>
+    <Teleport to="#article-toc-sidebar">
+      <div ref="sidebar" class="toc-sidebar">
         <button
+          v-if="collapsed"
           type="button"
-          class="-mr-2 flex h-6 w-6 items-center justify-center rounded text-[var(--reader-muted)]
-                 transition-colors hover:bg-[var(--reader-surface)] hover:text-[var(--reader-accent)]"
-          title="收起目录"
-          aria-label="收起目录"
-          @click="collapse"
+          class="flex h-11 w-full items-center justify-center text-[var(--reader-muted)] hover:text-[var(--reader-accent)]"
+          title="展开目录"
+          aria-label="展开目录"
+          @click="expand"
         >
           <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
             stroke-linecap="round" stroke-linejoin="round">
-            <path d="M11 17l-5-5 5-5M18 17l-5-5 5-5" />
+            <path d="M9 5l7 7-7 7" />
           </svg>
         </button>
+
+        <div v-else class="relative">
+          <aside
+            class="toc-text toc-scroll overflow-y-auto overscroll-contain px-4 py-3"
+            @scroll="hideTip"
+          >
+            <div class="mb-3 flex items-center justify-between">
+              <p class="text-[15px] font-semibold text-[var(--reader-ink)]">
+                目录
+              </p>
+              <button
+                type="button"
+                class="-mr-2 flex h-6 w-6 items-center justify-center rounded text-[var(--reader-muted)]
+                       transition-colors hover:bg-[var(--reader-surface)] hover:text-[var(--reader-accent)]"
+                title="收起目录"
+                aria-label="收起目录"
+                @click="collapse"
+              >
+                <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M11 17l-5-5 5-5M18 17l-5-5 5-5" />
+                </svg>
+              </button>
+            </div>
+
+            <nav aria-label="文章目录" @mouseleave="hideTip">
+              <a
+                v-for="h in headings"
+                :key="h.id"
+                :href="`#${h.id}`"
+                :aria-current="activeId === h.id ? 'location' : undefined"
+                class="block truncate border-l-2 py-[5px] pr-2 text-sm leading-relaxed transition-colors"
+                :class="[
+                  h.level === 1 ? 'pl-2 font-medium' : h.level === 2 ? 'pl-5' : 'pl-8',
+                  activeId === h.id
+                    ? 'border-[var(--reader-accent)] bg-[var(--reader-surface)] font-medium text-[var(--reader-accent)]'
+                    : 'border-[var(--reader-line)] text-[var(--reader-muted)] hover:text-[var(--reader-accent)]',
+                ]"
+                @mouseenter="showTip($event, h.text)"
+                @focus="showTip($event, h.text)"
+                @blur="hideTip"
+              >
+                {{ h.text }}
+              </a>
+            </nav>
+          </aside>
+
+          <!-- 宽度拖拽手柄 -->
+          <div
+            class="absolute inset-y-0 -right-[3px] z-10 w-[6px] cursor-col-resize touch-none
+                   transition-colors hover:bg-slate-300/60 dark:hover:bg-ink-600/60"
+            :class="dragging ? 'bg-slate-300/80 dark:bg-ink-600/80' : ''"
+            title="拖动调整宽度，双击恢复默认"
+            @pointerdown.prevent="startDrag"
+            @dblclick="resetWidth"
+          />
+        </div>
       </div>
-
-      <nav aria-label="文章目录" @mouseleave="hideTip">
-        <a
-          v-for="h in headings"
-          :key="h.id"
-          :href="`#${h.id}`"
-          :aria-current="activeId === h.id ? 'location' : undefined"
-          class="block truncate border-l-2 py-[5px] pr-2 text-sm leading-relaxed transition-colors"
-          :class="[
-            h.level === 1 ? 'pl-2 font-medium' : h.level === 2 ? 'pl-5' : 'pl-8',
-            activeId === h.id
-              ? 'border-[var(--reader-accent)] bg-[var(--reader-surface)] font-medium text-[var(--reader-accent)]'
-              : 'border-[var(--reader-line)] text-[var(--reader-muted)] hover:text-[var(--reader-accent)]',
-          ]"
-          @mouseenter="showTip($event, h.text)"
-          @focus="showTip($event, h.text)"
-          @blur="hideTip"
-        >
-          {{ h.text }}
-        </a>
-      </nav>
-    </aside>
-
-    <!-- 宽度拖拽手柄 -->
-    <div
-      class="absolute inset-y-0 -right-[3px] z-10 w-[6px] cursor-col-resize touch-none
-             transition-colors hover:bg-slate-300/60 dark:hover:bg-ink-600/60"
-      :class="dragging ? 'bg-slate-300/80 dark:bg-ink-600/80' : ''"
-      title="拖动调整宽度，双击恢复默认"
-      @pointerdown.prevent="startDrag"
-      @dblclick="resetWidth"
-    />
-  </div>
+    </Teleport>
+  </ClientOnly>
 
   <!-- 被截断标题的完整文字 -->
   <div
     v-if="tip.visible"
-    class="toc-text pointer-events-none fixed z-50 max-w-[320px] rounded-md bg-slate-900/95 px-2.5 py-1.5
-           text-[13px] leading-snug text-white shadow-lg
-           dark:bg-ink-100 dark:text-ink-900"
+    class="toc-text pointer-events-none fixed z-50 hidden max-w-[320px] rounded-md bg-slate-900/95 px-2.5 py-1.5
+           text-[13px] leading-snug text-white shadow-lg dark:bg-ink-100 dark:text-ink-900 xl:block"
     :style="{ top: tip.top + 'px', left: tip.left + 'px', transform: 'translateY(-50%)' }"
   >
     {{ tip.text }}
@@ -244,6 +238,16 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.toc-sidebar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.toc-scroll {
+  height: 100dvh;
+}
+
 .toc-text {
   font-family: var(--reader-body-font);
 }

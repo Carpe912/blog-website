@@ -539,7 +539,7 @@ watch(() => props.article, (article, _, onCleanup) => {
               </button>
               <blockquote v-else class="annotation-title text-[var(--reader-muted)]">{{ note.quote }}</blockquote>
             </div>
-            <div class="doc-body annotation-content mt-2" v-html="note.content" />
+            <ArticleAnnotationContent :html="note.content" />
             <div class="mt-1 flex flex-wrap items-center gap-x-3 text-sm">
               <button v-if="ranges.has(note.id)" type="button" class="annotation-text-action" @click="jumpTo(note)">定位到原文</button>
               <span v-else class="text-[var(--reader-muted)]">原文位置已变更</span>
@@ -631,8 +631,11 @@ watch(() => props.article, (article, _, onCleanup) => {
   position: static;
   width: 100%;
   max-width: none;
-  max-height: calc(100dvh - 2rem);
+  max-height: 100dvh;
   margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   box-shadow: none;
 }
 
@@ -669,7 +672,7 @@ watch(() => props.article, (article, _, onCleanup) => {
   @apply line-clamp-3 min-w-0 break-words text-left text-sm;
 }
 
-.annotation-sidebar .annotation-content {
+.annotation-sidebar :deep(.annotation-content) {
   font-size: 0.9375rem;
   overflow-wrap: anywhere;
 }

@@ -58,6 +58,7 @@ const { headings, activeId } = useToc(renderedContent, articleRef)
 
 // 目录栏当前占宽（折叠时为 0），由 ArticleToc 上报，正文据此让位
 const tocWidth = ref(DEFAULT_TOC_WIDTH)
+const annotationsSidebarOpen = ref(false)
 
 // ── 代码块复制按钮 ──────────────────────────────────────────────────────────
 useCodeCopy(articleRef)
@@ -70,7 +71,7 @@ function relatedDate(date: string) {
 <template>
   <div
     v-if="post"
-    :class="headings.length ? 'xl:pl-[var(--toc-w)]' : ''"
+    :class="{ 'article-with-toc': headings.length, 'article-with-annotations': annotationsSidebarOpen }"
     :style="{ '--toc-w': `${tocWidth}px` }"
   >
     <div class="reader-column pb-20">
@@ -87,7 +88,13 @@ function relatedDate(date: string) {
               :title="post.title"
             />
             <ClientOnly>
-              <ArticleAnnotations :post-id="post.id" :article="articleRef" :article-html="renderedContent" :return-path="route.path" />
+              <ArticleAnnotations
+                :post-id="post.id"
+                :article="articleRef"
+                :article-html="renderedContent"
+                :return-path="route.path"
+                @update:sidebar-open="annotationsSidebarOpen = $event"
+              />
             </ClientOnly>
           </div>
         </div>
@@ -112,14 +119,14 @@ function relatedDate(date: string) {
         v-if="headings.length"
         :headings="headings"
         :active-id="activeId"
+        :compact="annotationsSidebarOpen"
         @update:width="tocWidth = $event"
       />
 
-      <article
-        ref="articleRef"
-        class="doc-body mt-8 sm:mt-10"
-        v-html="renderedContent"
-      />
+      <div class="relative mt-8 sm:mt-10">
+        <article ref="articleRef" class="doc-body" v-html="renderedContent" />
+        <div id="article-annotation-markers" class="pointer-events-none absolute inset-0" />
+      </div>
 
       <nav
         v-if="adjacent && (adjacent.prev || adjacent.next)"
@@ -158,5 +165,36 @@ function relatedDate(date: string) {
         </ul>
       </section>
     </div>
+    <div id="article-annotation-sidebar" class="article-annotation-sidebar" />
   </div>
 </template>
+
+<style scoped>
+@media (min-width: 1280px) {
+  .article-with-toc:not(.article-with-annotations) { padding-left: var(--toc-w); }
+}
+
+@media (min-width: 1536px) {
+  .article-with-toc { padding-left: var(--toc-w); }
+}
+
+.article-with-annotations {
+  display: grid;
+  grid-template-columns: minmax(0, 51rem) clamp(17rem, 32vw, 27rem);
+  justify-content: center;
+  padding-right: clamp(1rem, 2vw, 2rem);
+}
+
+.article-annotation-sidebar {
+  display: none;
+}
+
+.article-with-annotations .article-annotation-sidebar {
+  position: sticky;
+  top: 1rem;
+  display: block;
+  min-width: 0;
+  align-self: start;
+  margin-top: 1rem;
+}
+</style>

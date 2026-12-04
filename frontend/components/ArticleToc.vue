@@ -13,6 +13,7 @@ import { DEFAULT_TOC_WIDTH, type TocHeading } from '~/composables/useToc'
 defineProps<{
   headings: TocHeading[]
   activeId: string
+  compact?: boolean
 }>()
 
 /** 通知父级当前占用的宽度（折叠时为 0），用于正文让位 */
@@ -125,7 +126,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <details ref="mobileToc" class="toc-text mt-5 rounded-md border border-[var(--reader-line)] xl:hidden">
+  <details
+    ref="mobileToc"
+    class="toc-text mt-5 rounded-md border border-[var(--reader-line)]"
+    :class="compact ? '2xl:hidden' : 'xl:hidden'"
+  >
     <summary class="cursor-pointer px-4 py-3 text-[15px] font-medium text-[var(--reader-muted)]">目录</summary>
     <nav aria-label="文章目录" class="grid gap-1 border-t border-[var(--reader-line)] px-4 py-2">
       <a
@@ -151,7 +156,8 @@ onBeforeUnmount(() => {
     type="button"
     class="fixed left-0 top-1/2 z-30 hidden h-14 w-6 -translate-y-1/2 items-center justify-center
            rounded-r-md border border-l-0 border-[var(--reader-line)] bg-[var(--reader-paper)] text-[var(--reader-muted)]
-           transition-colors hover:text-[var(--reader-accent)] xl:flex"
+           transition-colors hover:text-[var(--reader-accent)]"
+    :class="compact ? '2xl:flex' : 'xl:flex'"
     title="展开目录"
     aria-label="展开目录"
     @click="expand"
@@ -163,7 +169,12 @@ onBeforeUnmount(() => {
   </button>
 
   <!-- 展开状态：可调宽度的目录栏 -->
-  <div v-if="!collapsed" class="fixed bottom-6 left-0 top-24 z-30 hidden xl:block" :style="{ width: width + 'px' }">
+  <div
+    v-if="!collapsed"
+    class="fixed bottom-6 left-0 top-24 z-30 hidden"
+    :class="compact ? '2xl:block' : 'xl:block'"
+    :style="{ width: width + 'px' }"
+  >
     <aside
       class="toc-text h-full overflow-y-auto border-r border-[var(--reader-line)] bg-[var(--reader-paper)] px-6 py-2"
       @scroll="hideTip"

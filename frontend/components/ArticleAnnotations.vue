@@ -9,15 +9,26 @@ const props = defineProps<{
   articleHtml: string
   returnPath: string
 }>()
+const emit = defineEmits<{ 'update:sidebar-open': [boolean] }>()
 
 const token = useCookie<string | null>('admin_token')
 const api = usePostAnnotationsApi(() => token.value)
 const notes = ref<ArticleAnnotation[]>([])
 const ranges = shallowRef(new Map<string, Range>())
 const dialog = ref<HTMLDialogElement | null>(null)
+const panelBody = ref<HTMLElement | null>(null)
+const trigger = ref<HTMLButtonElement | null>(null)
 const actionButton = ref<HTMLButtonElement | null>(null)
 const selection = shallowRef<{ range: Range; x: number; y: number } | null>(null)
 const draft = shallowRef<{ anchor: AnnotationAnchor; id: string; revision?: number } | null>(null)
+const draftRange = shallowRef<Range | null>(null)
+const activeNoteId = ref<string | null>(null)
+const markerPositions = shallowRef(new Map<string, number>())
+const wide = ref(false)
+const panelIntent = ref<'auto' | 'open' | 'closed'>('auto')
+const panelOpen = computed(() => panelIntent.value === 'open'
+  || (panelIntent.value === 'auto' && wide.value && notes.value.length > 0))
+const sidebarOpen = computed(() => wide.value && panelOpen.value)
 const content = ref('')
 const loading = ref(false)
 const busy = ref(false)
@@ -25,11 +36,39 @@ const loadError = ref(false)
 const message = ref('')
 const selectionMessage = ref('')
 const highlightName = 'blog-annotations'
+const activeHighlightName = 'blog-annotation-active'
 let highlight: Highlight | undefined
+let activeHighlight: Highlight | undefined
 let frame = 0
+let markerFrame = 0
 let readVersion = 0
 
 const loginLink = computed(() => ({ path: '/admin/login', query: { returnTo: props.returnPath } }))
+const orderedNotes = computed(() => [...notes.value].sort((a, b) => {
+  const first = ranges.value.get(a.id)
+  const second = ranges.value.get(b.id)
+  if (first && second) return first.compareBoundaryPoints(Range.START_TO_START, second)
+  if (first) return -1
+  if (second) return 1
+  return a.start - b.start
+}))
+const draftNumber = computed(() => orderedNotes.value.findIndex(note => note.id === draft.value?.id) + 1)
+
+watch(sidebarOpen, open => emit('update:sidebar-open', open))
+
+watch([panelOpen, wide, dialog], ([open, isWide, element]) => {
+  if (!element) return
+  if (element.matches(':modal')) {
+    if (open && !isWide) return
+    element.close()
+  }
+  if (isWide) {
+    element.toggleAttribute('open', open)
+  } else {
+    element.removeAttribute('open')
+    if (open) element.showModal()
+  }
+}, { flush: 'post' })
 
 function status(error: unknown) {
   return (error as { statusCode?: number } | null)?.statusCode
@@ -58,27 +97,67 @@ async function loadNotes() {
 
 watch([() => props.postId, token], () => {
   notes.value = []
+  activeNoteId.value = null
   selection.value = null
   selectionMessage.value = ''
-  dialog.value?.close()
+  panelIntent.value = 'auto'
+  leaveEditor()
   void loadNotes()
 }, { immediate: true })
 
-function clearHighlight() {
+function clearHighlights() {
   if (highlight && window.CSS?.highlights?.get(highlightName) === highlight) {
     window.CSS.highlights.delete(highlightName)
   }
+  if (activeHighlight && window.CSS?.highlights?.get(activeHighlightName) === activeHighlight) {
+    window.CSS.highlights.delete(activeHighlightName)
+  }
   highlight = undefined
+  activeHighlight = undefined
 }
 
 watch([() => props.article, () => props.articleHtml, notes], ([article]) => {
-  clearHighlight()
   ranges.value = article && notes.value.length ? locateAnnotations(article, notes.value) : new Map()
-  if (ranges.value.size && window.CSS?.highlights && typeof Highlight === 'function') {
+}, { flush: 'post' })
+
+watch([ranges, activeNoteId, draftRange], () => {
+  clearHighlights()
+  if (!window.CSS?.highlights || typeof Highlight !== 'function') return
+  if (ranges.value.size) {
     highlight = new Highlight(...ranges.value.values())
     window.CSS.highlights.set(highlightName, highlight)
   }
+  const current = draftRange.value ?? ranges.value.get(activeNoteId.value ?? '')
+  if (current) {
+    activeHighlight = new Highlight(current)
+    activeHighlight.priority = 1
+    window.CSS.highlights.set(activeHighlightName, activeHighlight)
+  }
 }, { flush: 'post' })
+
+function measureMarkers() {
+  if (markerFrame) return
+  markerFrame = requestAnimationFrame(() => {
+    markerFrame = 0
+    const positions = new Map<string, number>()
+    const top = props.article?.getBoundingClientRect().top ?? 0
+    let nextTop = 0
+    for (const note of orderedNotes.value) {
+      const rect = firstTextRect(ranges.value.get(note.id))
+      if (!rect) continue
+      const y = Math.max(nextTop, rect.top - top)
+      positions.set(note.id, y)
+      nextTop = y + 24
+    }
+    markerPositions.value = positions
+  })
+}
+
+function firstTextRect(range?: Range) {
+  return Array.from(range?.getClientRects() ?? []).find(rect => rect.width > 0 && rect.height > 0)
+}
+
+watch(ranges, measureMarkers, { flush: 'post' })
 
 function selectionRange() {
   const current = window.getSelection()
@@ -94,7 +173,7 @@ function refreshSelection() {
   if (frame) return
   frame = requestAnimationFrame(() => {
     frame = 0
-    if (dialog.value?.open) return
+    if (draft.value || (panelOpen.value && !wide.value)) return
     const range = selectionRange()
     if (!range) {
       if (document.activeElement !== actionButton.value) {
@@ -116,30 +195,51 @@ function refreshSelection() {
   })
 }
 
+const sidebarMedia = window.matchMedia('(min-width: 48rem)')
+function syncViewport() {
+  wide.value = sidebarMedia.matches
+}
+
 onMounted(() => {
+  syncViewport()
+  sidebarMedia.addEventListener('change', syncViewport)
   document.addEventListener('selectionchange', refreshSelection)
   window.addEventListener('scroll', refreshSelection, { passive: true })
   window.addEventListener('resize', refreshSelection, { passive: true })
+  document.fonts?.addEventListener('loadingdone', measureMarkers)
 })
 
 onUnmounted(() => {
   readVersion++
   cancelAnimationFrame(frame)
+  cancelAnimationFrame(markerFrame)
+  sidebarMedia.removeEventListener('change', syncViewport)
   document.removeEventListener('selectionchange', refreshSelection)
   window.removeEventListener('scroll', refreshSelection)
   window.removeEventListener('resize', refreshSelection)
-  clearHighlight()
+  document.fonts?.removeEventListener('loadingdone', measureMarkers)
+  clearHighlights()
 })
 
-function openDialog() {
+function openPanel() {
   message.value = ''
-  if (!dialog.value?.open) dialog.value?.showModal()
+  panelIntent.value = 'open'
 }
 
-function openList() {
-  draft.value = null
-  content.value = ''
-  openDialog()
+function closePanel() {
+  const restoreFocus = wide.value && dialog.value?.contains(document.activeElement)
+  panelIntent.value = 'closed'
+  leaveEditor()
+  if (restoreFocus) trigger.value?.focus({ preventScroll: true })
+}
+
+function toggleList() {
+  if (panelOpen.value) {
+    closePanel()
+    return
+  }
+  selection.value = null
+  openPanel()
   if (token.value && !loading.value) void loadNotes()
 }
 
@@ -152,7 +252,8 @@ function annotationId() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
-function startAnnotation() {
+async function startAnnotation() {
+  if (busy.value || draft.value) return
   const range = selection.value?.range
   const anchor = range && props.article ? captureAnnotation(props.article, range) : null
   if (!anchor) return
@@ -160,16 +261,25 @@ function startAnnotation() {
     selectionMessage.value = '选中的文字过长，请缩短后再添加批注。'
     return
   }
-  draft.value = { anchor, id: annotationId() }
+  if (token.value) {
+    activeNoteId.value = null
+    draftRange.value = range ?? null
+    draft.value = { anchor, id: annotationId() }
+  }
   content.value = ''
-  openDialog()
+  openPanel()
   selection.value = null
   selectionMessage.value = ''
   window.getSelection()?.removeAllRanges()
+  if (wide.value && range) {
+    await nextTick()
+    keepSourceVisible(range)
+  }
 }
 
 function edit(note: ArticleAnnotation) {
   const { start, quote, prefix, suffix, id, revision } = note
+  activeNoteId.value = id
   draft.value = { anchor: { start, quote, prefix, suffix }, id, revision }
   content.value = note.content
   message.value = ''
@@ -177,6 +287,7 @@ function edit(note: ArticleAnnotation) {
 
 function leaveEditor() {
   draft.value = null
+  draftRange.value = null
   content.value = ''
   message.value = ''
 }
@@ -216,7 +327,10 @@ async function save() {
       ? notes.value.map(item => item.id === note.id ? note : item)
       : [...notes.value, note]
     leaveEditor()
+    activeNoteId.value = note.id
     message.value = '批注已保存。'
+    await nextTick()
+    revealCard(note.id)
   } catch (error) {
     if (props.postId === postId) writeError(error, '批注暂时无法保存，请重试。')
   } finally {
@@ -235,6 +349,7 @@ async function remove(note: ArticleAnnotation) {
     readVersion++
     loading.value = false
     notes.value = notes.value.filter(item => item.id !== note.id)
+    if (activeNoteId.value === note.id) activeNoteId.value = null
     message.value = '批注已删除。'
   } catch (error) {
     if (props.postId === postId) writeError(error, '批注暂时无法删除，请重试。')
@@ -243,43 +358,88 @@ async function remove(note: ArticleAnnotation) {
   }
 }
 
-function jumpTo(note: ArticleAnnotation) {
+function scrollToSource(range: Range, behavior: ScrollBehavior) {
+  const rect = firstTextRect(range)
+  if (!rect) return
+  window.scrollTo({
+    top: window.scrollY + rect.top - Math.min(120, window.innerHeight / 4),
+    behavior,
+  })
+}
+
+function keepSourceVisible(range: Range) {
+  const rect = firstTextRect(range)
+  if (rect && (rect.top < 24 || rect.bottom > window.innerHeight - 24)) {
+    scrollToSource(range, 'instant')
+  }
+}
+
+async function jumpTo(note: ArticleAnnotation) {
   const range = ranges.value.get(note.id)
   if (!range) return
-  dialog.value?.close()
-  requestAnimationFrame(() => {
-    const rect = range.getClientRects()[0]
-    if (!rect) return
-    window.scrollTo({
-      top: window.scrollY + rect.top - Math.min(120, window.innerHeight / 4),
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-    })
-  })
+  activeNoteId.value = note.id
+  if (!wide.value) closePanel()
+  await nextTick()
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  scrollToSource(range, reducedMotion ? 'instant' : 'smooth')
+}
+
+function revealCard(id: string) {
+  const card = document.getElementById(`article-note-${id}`)
+  const body = panelBody.value
+  if (!card || !body) return
+  card.focus({ preventScroll: true })
+  const bounds = body.getBoundingClientRect()
+  const rect = card.getBoundingClientRect()
+  if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
+    body.scrollTop += rect.top - bounds.top - 12
+  }
+}
+
+async function openNote(note: ArticleAnnotation) {
+  if (draft.value || busy.value) return
+  const openingSidebar = wide.value && !panelOpen.value
+  activeNoteId.value = note.id
+  openPanel()
+  await nextTick()
+  const range = ranges.value.get(note.id)
+  if (openingSidebar && range) keepSourceVisible(range)
+  revealCard(note.id)
 }
 
 function openFromHighlight(event: MouseEvent) {
   if (event.detail === 0 || selectionRange()
     || (event.target instanceof Element && event.target.closest('a, button, input'))) return
-  const note = notes.value.find((item) => Array.from(ranges.value.get(item.id)?.getClientRects() ?? []).some(rect =>
+  const note = orderedNotes.value.find((item) => Array.from(ranges.value.get(item.id)?.getClientRects() ?? []).some(rect =>
     event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom,
   ))
-  if (!note) return
-  draft.value = null
-  openDialog()
-  const entry = document.getElementById('article-note-' + note.id)
-  entry?.focus({ preventScroll: true })
-  entry?.scrollIntoView({ block: 'nearest' })
+  if (note) void openNote(note)
 }
 
 watch(() => props.article, (article, _, onCleanup) => {
   if (!article) return
+  const resizeObserver = new ResizeObserver(measureMarkers)
+  resizeObserver.observe(article)
   article.addEventListener('click', openFromHighlight)
-  onCleanup(() => article.removeEventListener('click', openFromHighlight))
+  article.addEventListener('load', measureMarkers, true)
+  onCleanup(() => {
+    resizeObserver.disconnect()
+    article.removeEventListener('click', openFromHighlight)
+    article.removeEventListener('load', measureMarkers, true)
+  })
 }, { immediate: true })
 </script>
 
 <template>
-  <button type="button" class="annotation-trigger" @click="openList">
+  <button
+    ref="trigger"
+    type="button"
+    class="annotation-trigger"
+    aria-controls="article-annotations-panel"
+    :aria-expanded="panelOpen"
+    :disabled="busy"
+    @click="toggleList"
+  >
     我的批注<span v-if="notes.length" class="tabular-nums">{{ notes.length }}</span>
   </button>
 
@@ -292,69 +452,96 @@ watch(() => props.article, (article, _, onCleanup) => {
     <p v-if="selectionMessage" role="alert">{{ selectionMessage }}</p>
   </div>
 
-  <dialog
-    ref="dialog"
-    class="annotation-dialog"
-    aria-labelledby="article-annotations-title"
-    @close="leaveEditor"
-    @cancel.prevent="!busy && dialog?.close()"
-  >
-    <header class="flex items-start justify-between gap-4 border-b border-[var(--reader-line)] px-4 py-3 sm:px-5">
-      <div>
-        <h2 id="article-annotations-title" class="reader-display text-xl font-bold">
-          {{ draft ? (draft.revision ? '编辑批注' : '添加批注') : '我的批注' }}
-        </h2>
-        <p class="mt-1 text-sm text-[var(--reader-muted)]">批注保存在服务器，仅站长登录后可见。</p>
-      </div>
-      <button class="annotation-close" type="button" aria-label="关闭批注" autofocus :disabled="busy" @click="dialog?.close()">
-        ×
+  <Teleport v-if="markerPositions.size" to="#article-annotation-markers">
+    <template v-for="(note, index) in orderedNotes" :key="note.id">
+      <button
+        v-if="markerPositions.has(note.id)"
+        type="button"
+        class="annotation-number annotation-marker"
+        :style="{ top: `${markerPositions.get(note.id)}px` }"
+        :aria-label="`查看批注 ${index + 1}`"
+        :aria-current="activeNoteId === note.id ? 'true' : undefined"
+        :disabled="busy || !!draft"
+        @click="openNote(note)"
+      >
+        {{ index + 1 }}
       </button>
-    </header>
+    </template>
+  </Teleport>
 
-    <div class="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
-      <p v-if="message" role="status" class="mb-3 text-sm">{{ message }}</p>
-      <div v-if="!token" class="space-y-3">
-        <p class="text-sm">登录后台后即可保存和查看批注。</p>
-        <NuxtLink :to="loginLink" class="annotation-primary">登录后台</NuxtLink>
-      </div>
-      <template v-else-if="draft">
-        <blockquote class="annotation-quote mb-3">{{ draft.anchor.quote }}</blockquote>
-        <div class="overflow-hidden rounded-md border border-[var(--reader-line)]">
-          <LazyRichTextEditor v-model="content" compact placeholder="写下你的批注…" />
+  <Teleport to="#article-annotation-sidebar" :disabled="!sidebarOpen">
+    <dialog
+      id="article-annotations-panel"
+      ref="dialog"
+      class="annotation-dialog"
+      :class="{ 'annotation-sidebar': sidebarOpen }"
+      aria-labelledby="article-annotations-title"
+      @cancel.prevent="!busy && closePanel()"
+    >
+      <header class="flex items-start justify-between gap-4 border-b border-[var(--reader-line)] px-4 py-3 sm:px-5">
+        <div>
+          <h2 id="article-annotations-title" class="reader-display text-xl font-bold">
+            {{ draft ? (draft.revision ? '编辑批注' : '添加批注') : '我的批注' }}
+          </h2>
+          <p class="mt-1 text-sm text-[var(--reader-muted)]">批注保存在服务器，仅站长登录后可见。</p>
         </div>
-        <div class="mt-4 flex justify-end gap-2">
-          <button type="button" class="annotation-trigger" :disabled="busy" @click="leaveEditor">取消</button>
-          <button type="button" class="annotation-primary" :disabled="busy" @click="save">
-            {{ busy ? '保存中…' : '保存批注' }}
-          </button>
+        <button class="annotation-close" type="button" aria-label="关闭批注" autofocus :disabled="busy" @click="closePanel">
+          ×
+        </button>
+      </header>
+
+      <div ref="panelBody" class="min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+        <p v-if="message" role="status" class="mb-3 text-sm">{{ message }}</p>
+        <div v-if="!token" class="space-y-3">
+          <p class="text-sm">登录后台后即可保存和查看批注。</p>
+          <NuxtLink :to="loginLink" class="annotation-primary">登录后台</NuxtLink>
         </div>
-      </template>
-      <p v-else-if="loading" role="status" class="text-sm">正在读取批注…</p>
-      <div v-else-if="loadError" class="flex flex-wrap items-center gap-3">
-        <p role="status" class="text-sm">暂时无法读取批注。</p>
-        <button type="button" class="annotation-trigger" @click="loadNotes">重试</button>
-      </div>
-      <p v-else-if="!notes.length" class="text-sm">选中正文中的文字，再点击「添加批注」。</p>
-      <ul v-else class="divide-y divide-[var(--reader-line)]">
-        <li
-          v-for="note in notes"
-          :id="'article-note-' + note.id"
-          :key="note.id"
-          tabindex="-1"
-          class="py-4 first:pt-0 last:pb-0"
-        >
-          <blockquote class="annotation-quote">{{ note.quote }}</blockquote>
-          <div class="doc-body mt-3" v-html="note.content" />
-          <div class="mt-3 flex flex-wrap items-center gap-x-4 text-sm">
-            <button v-if="ranges.has(note.id)" type="button" class="annotation-text-action" @click="jumpTo(note)">定位到原文</button>
-            <span v-else class="text-[var(--reader-muted)]">原文位置已变更</span>
-            <button type="button" class="annotation-text-action" :disabled="busy" @click="edit(note)">编辑</button>
-            <button type="button" class="annotation-text-action" :disabled="busy" @click="remove(note)">删除</button>
+        <template v-else-if="draft">
+          <div class="mb-3 flex items-start gap-2.5">
+            <span v-if="draftNumber" class="annotation-number" :aria-label="`批注 ${draftNumber}`">{{ draftNumber }}</span>
+            <blockquote class="annotation-quote min-w-0">{{ draft.anchor.quote }}</blockquote>
           </div>
-        </li>
-      </ul>
-    </div>
-  </dialog>
+          <div class="overflow-hidden rounded-md border border-[var(--reader-line)]">
+            <LazyRichTextEditor v-model="content" compact placeholder="写下你的批注…" />
+          </div>
+          <div class="mt-4 flex justify-end gap-2">
+            <button type="button" class="annotation-trigger" :disabled="busy" @click="leaveEditor">取消</button>
+            <button type="button" class="annotation-primary" :disabled="busy" @click="save">
+              {{ busy ? '保存中…' : '保存批注' }}
+            </button>
+          </div>
+        </template>
+        <p v-else-if="loading" role="status" class="text-sm">正在读取批注…</p>
+        <div v-else-if="loadError" class="flex flex-wrap items-center gap-3">
+          <p role="status" class="text-sm">暂时无法读取批注。</p>
+          <button type="button" class="annotation-trigger" @click="loadNotes">重试</button>
+        </div>
+        <p v-else-if="!notes.length" class="text-sm">选中正文中的文字，再点击「添加批注」。</p>
+        <ul v-else class="space-y-3">
+          <li
+            v-for="(note, index) in orderedNotes"
+            :id="'article-note-' + note.id"
+            :key="note.id"
+            tabindex="-1"
+            class="annotation-card"
+            :data-active="activeNoteId === note.id ? '' : undefined"
+          >
+            <div class="flex items-start gap-2.5">
+              <span class="annotation-number" :aria-label="`批注 ${index + 1}`">{{ index + 1 }}</span>
+              <blockquote class="annotation-quote min-w-0">{{ note.quote }}</blockquote>
+            </div>
+            <div class="doc-body annotation-content mt-3" v-html="note.content" />
+            <div class="mt-3 flex flex-wrap items-center gap-x-4 text-sm">
+              <button v-if="ranges.has(note.id)" type="button" class="annotation-text-action" @click="jumpTo(note)">定位到原文</button>
+              <span v-else class="text-[var(--reader-muted)]">原文位置已变更</span>
+              <button type="button" class="annotation-text-action" :disabled="busy" @click="edit(note)">编辑</button>
+              <button type="button" class="annotation-text-action" :disabled="busy" @click="remove(note)">删除</button>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </dialog>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -417,8 +604,8 @@ watch(() => props.article, (article, _, onCleanup) => {
 }
 
 .annotation-dialog {
-  width: min(38rem, calc(100% - 1.5rem));
-  max-height: min(44rem, calc(100dvh - 1.5rem));
+  width: min(46rem, calc(100% - 1.5rem));
+  max-height: min(52rem, calc(100dvh - 1.5rem));
   overflow: hidden;
   padding: 0;
   border: 1px solid var(--reader-line);
@@ -431,6 +618,61 @@ watch(() => props.article, (article, _, onCleanup) => {
 .annotation-dialog > header { flex-shrink: 0; }
 .annotation-dialog::backdrop { background: rgb(27 21 16 / 61%); }
 
+.annotation-sidebar {
+  position: static;
+  width: 100%;
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  margin: 0;
+  box-shadow: none;
+}
+
+.annotation-number {
+  display: inline-grid;
+  flex: none;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  place-items: center;
+  border: 1px solid var(--reader-line);
+  border-radius: 0.375rem;
+  background: var(--reader-paper);
+  color: var(--reader-accent);
+  font: 600 0.6875rem/1 Inter, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.annotation-marker {
+  position: absolute;
+  right: -1.25rem;
+  width: 1.25rem;
+  pointer-events: auto;
+}
+
+.annotation-marker:hover:not(:disabled),
+.annotation-marker[aria-current],
+.annotation-card[data-active] .annotation-number {
+  border-color: var(--reader-accent);
+  background: var(--reader-accent);
+  color: var(--reader-paper);
+}
+
+.annotation-card {
+  min-width: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--reader-line);
+  border-radius: 0.5rem;
+}
+
+.annotation-card[data-active] {
+  border-color: var(--reader-accent);
+  background: var(--reader-surface);
+}
+
+.annotation-sidebar .annotation-content {
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
 .annotation-quote {
   @apply line-clamp-3 break-words border-l-2 pl-3 text-sm;
   border-color: var(--reader-accent);
@@ -438,4 +680,8 @@ watch(() => props.article, (article, _, onCleanup) => {
 }
 
 :global(::highlight(blog-annotations)) { background-color: rgb(205 153 55 / 36%); }
+:global(::highlight(blog-annotation-active)) {
+  background-color: rgb(213 143 45 / 55%);
+  text-decoration: underline;
+}
 </style>

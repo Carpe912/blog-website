@@ -373,7 +373,7 @@ const wordCount = computed(() => {
 }
 
 .rte-compact :deep(.ProseMirror) {
-  min-height: 8rem;
+  min-height: clamp(8rem, 38dvh, 22rem);
   padding: 0.75rem;
   overflow-wrap: anywhere;
 }

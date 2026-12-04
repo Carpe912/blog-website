@@ -17,7 +17,8 @@ const notes = ref<ArticleAnnotation[]>([])
 const ranges = shallowRef(new Map<string, Range>())
 const dialog = ref<HTMLDialogElement | null>(null)
 const panelBody = ref<HTMLElement | null>(null)
-const trigger = ref<HTMLButtonElement | null>(null)
+const expandButton = ref<HTMLButtonElement | null>(null)
+const collapseButton = ref<HTMLButtonElement | null>(null)
 const actionButton = ref<HTMLButtonElement | null>(null)
 const selection = shallowRef<{ range: Range; x: number; y: number } | null>(null)
 const draft = shallowRef<{ anchor: AnnotationAnchor; id: string; revision?: number } | null>(null)
@@ -226,21 +227,24 @@ function openPanel() {
   panelIntent.value = 'open'
 }
 
-function closePanel() {
-  const restoreFocus = wide.value && dialog.value?.contains(document.activeElement)
+function closePanel(restoreFocus = wide.value && dialog.value?.contains(document.activeElement)) {
   panelIntent.value = 'closed'
   leaveEditor()
-  if (restoreFocus) trigger.value?.focus({ preventScroll: true })
+  if (restoreFocus) {
+    void nextTick(() => expandButton.value?.focus({ preventScroll: true }))
+  }
 }
 
-function toggleList() {
-  if (panelOpen.value) {
-    closePanel()
-    return
-  }
+function openList() {
   selection.value = null
   openPanel()
   if (token.value && !loading.value) void loadNotes()
+}
+
+async function expandSidebar() {
+  openList()
+  await nextTick()
+  collapseButton.value?.focus({ preventScroll: true })
 }
 
 function annotationId() {
@@ -432,15 +436,19 @@ watch(() => props.article, (article, _, onCleanup) => {
 
 <template>
   <button
-    ref="trigger"
+    v-if="!wide"
     type="button"
-    class="annotation-trigger"
+    class="annotation-action annotation-mobile-trigger md:hidden"
     aria-controls="article-annotations-panel"
     :aria-expanded="panelOpen"
+    aria-label="我的批注"
+    title="我的批注"
     :disabled="busy"
-    @click="toggleList"
+    @click="openList"
   >
-    我的批注<span v-if="notes.length" class="tabular-nums">{{ notes.length }}</span>
+    <svg aria-hidden="true" viewBox="0 0 24 24">
+      <path d="M4 4h16v12h-7l-5 4v-4H4V4Z M8 8h8m-8 4h5" />
+    </svg>
   </button>
 
   <div
@@ -469,12 +477,28 @@ watch(() => props.article, (article, _, onCleanup) => {
     </template>
   </Teleport>
 
-  <Teleport to="#article-annotation-sidebar" :disabled="!sidebarOpen">
+  <Teleport to="#article-annotation-sidebar" :disabled="!wide">
+    <button
+      v-if="wide && !sidebarOpen"
+      ref="expandButton"
+      type="button"
+      class="flex h-11 w-full items-center justify-center text-[var(--reader-muted)] hover:text-[var(--reader-accent)]"
+      aria-controls="article-annotations-panel"
+      aria-expanded="false"
+      aria-label="展开批注"
+      title="展开批注"
+      @click="expandSidebar"
+    >
+      <svg aria-hidden="true" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round">
+        <path d="m15 5-7 7 7 7" />
+      </svg>
+    </button>
     <dialog
       id="article-annotations-panel"
       ref="dialog"
       class="annotation-dialog"
-      :class="{ 'annotation-sidebar': sidebarOpen }"
+      :class="{ 'annotation-sidebar': wide }"
       aria-labelledby="article-annotations-title"
       @cancel.prevent="!busy && closePanel()"
     >
@@ -485,7 +509,24 @@ watch(() => props.article, (article, _, onCleanup) => {
           </h2>
           <p class="mt-1 text-sm text-[var(--reader-muted)]">批注保存在服务器，仅站长登录后可见。</p>
         </div>
-        <button class="annotation-close" type="button" aria-label="关闭批注" autofocus :disabled="busy" @click="closePanel">
+        <button
+          v-if="wide"
+          ref="collapseButton"
+          type="button"
+          class="grid size-6 shrink-0 place-items-center rounded text-[var(--reader-muted)] transition-colors hover:bg-[var(--reader-paper)] hover:text-[var(--reader-accent)] disabled:opacity-50"
+          aria-controls="article-annotations-panel"
+          aria-expanded="true"
+          aria-label="收起批注"
+          title="收起批注"
+          :disabled="busy"
+          @click="closePanel(true)"
+        >
+          <svg aria-hidden="true" class="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round">
+            <path d="m6 7 5 5-5 5m7-10 5 5-5 5" />
+          </svg>
+        </button>
+        <button v-else class="annotation-close" type="button" aria-label="关闭批注" autofocus :disabled="busy" @click="closePanel()">
           ×
         </button>
       </header>
@@ -637,6 +678,8 @@ watch(() => props.article, (article, _, onCleanup) => {
   @apply grid size-7 shrink-0 place-items-center rounded-md transition-colors disabled:cursor-not-allowed;
   color: var(--reader-muted);
 }
+
+.annotation-action.annotation-mobile-trigger { @apply size-9; }
 
 .annotation-action svg {
   @apply size-4;

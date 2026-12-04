@@ -185,10 +185,6 @@ function relatedDate(date: string) {
   grid-area: 1 / 2;
 }
 
-.article-with-annotations {
-  --article-right-width: clamp(17rem, 27vw, 28rem);
-}
-
 .article-toc-column,
 .article-annotation-column {
   display: none;
@@ -196,16 +192,26 @@ function relatedDate(date: string) {
   background: color-mix(in srgb, var(--reader-surface) 45%, var(--reader-paper));
 }
 
-.article-with-annotations .article-annotation-column {
-  display: block;
-  grid-area: 1 / 3;
-  border-inline-start: 1px solid var(--reader-line);
-}
-
 .article-annotation-sidebar {
   position: sticky;
   top: 0;
   z-index: 1;
+}
+
+@media (min-width: 48rem) {
+  .article-layout {
+    --article-right-width: 44px;
+  }
+
+  .article-with-annotations {
+    --article-right-width: clamp(17rem, 27vw, 28rem);
+  }
+
+  .article-annotation-column {
+    display: block;
+    grid-area: 1 / 3;
+    border-inline-start: 1px solid var(--reader-line);
+  }
 }
 
 @media (min-width: 1280px) {

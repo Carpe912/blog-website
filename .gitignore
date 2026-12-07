@@ -4,6 +4,7 @@ dist
 .nuxt
 .vscode
 .output
+/frontend/media/new-concept-english-2/
 # 部署脚本需要入库；部署锁文件不入库
 .deploy.lock
 

@@ -1,5 +1,5 @@
 import {
-  AI_ENGINEERING, FRONTEND, HARNESS, JAVASCRIPT, MCP, ONTOLOGY,
+  AI_ENGINEERING, FRONTEND, HARNESS, JAVASCRIPT, MCP, NEW_CONCEPT_ENGLISH_2, ONTOLOGY,
   frontendTopicOrder, inferLegacyCatalog, normalizeMemberships, readCatalogHeader,
   type ArticleCatalog, type CatalogPosition as Position,
 } from '../../backend/src/modules/posts/article-catalog'
@@ -62,7 +62,7 @@ const descriptions = new Map([
 // 保留首页已有的系列顺序，后续系列按首次收录顺序接在末尾。
 export const archiveSeriesOrder = new Map([
   HARNESS,
-  '新概念英语第二册：从课文精读到英语实际运用',
+  NEW_CONCEPT_ENGLISH_2,
   AI_ENGINEERING,
   'Node.js 底层原理与工程实践',
   FRONTEND,

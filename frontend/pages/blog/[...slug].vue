@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { DEFAULT_TOC_WIDTH } from '~/composables/useToc'
+import { newConceptLessonAudio } from '~/utils/newConceptEnglish'
 
 definePageMeta({ layout: 'default' })
 
@@ -51,6 +52,9 @@ const formattedDate = computed(() => {
 })
 
 const readingTime = computed(() => post.value?.readingTime ?? 1)
+const lessonAudio = computed(() => config.public.newConceptAudioAvailable && post.value
+  ? newConceptLessonAudio(post.value)
+  : undefined)
 
 // ── TOC ────────────────────────────────────────────────────────────────────
 const articleRef = ref<HTMLElement | null>(null)
@@ -123,6 +127,8 @@ function relatedDate(date: string) {
         :active-id="activeId"
         @update:width="tocWidth = $event"
       />
+
+      <LessonAudioPlayer v-if="lessonAudio" :key="lessonAudio" :src="lessonAudio" />
 
       <div class="relative mt-8 sm:mt-10">
         <article ref="articleRef" class="doc-body" v-html="renderedContent" />

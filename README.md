@@ -212,6 +212,16 @@ cd frontend && npm run dev
 
 ---
 
+## 新概念英语第二册音频
+
+在启动前端或执行前端构建前，将 01–96 课 MP3 导入本地媒体目录。
+
+```bash
+node scripts/import-new-concept-audio.mjs "/path/to/新概念第二册 美音"
+```
+
+音频默认存放在 `frontend/media/new-concept-english-2/`，单独保存于 Git 仓库之外。生产服务器也需要在构建前导入，或提前同步已整理成 `01.mp3` 至 `96.mp3` 的文件。可在导入、构建和运行时通过 `NUXT_NEW_CONCEPT_AUDIO_DIR` 指定同一个自定义目录。
+
 ## API 接口
 
 所有接口统一响应格式：

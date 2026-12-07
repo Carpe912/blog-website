@@ -1,3 +1,13 @@
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { NEW_CONCEPT_LESSON_COUNT, lessonAudioFilename } from './utils/newConceptEnglish'
+
+const newConceptAudioDir = process.env.NUXT_NEW_CONCEPT_AUDIO_DIR
+  || fileURLToPath(new URL('./media/new-concept-english-2/', import.meta.url))
+const newConceptAudioAvailable = Array.from({ length: NEW_CONCEPT_LESSON_COUNT }, (_, index) => index + 1)
+  .every(lesson => existsSync(join(newConceptAudioDir, lessonAudioFilename(lesson))))
+
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   compatibilityDate: '2024-11-01',
@@ -32,12 +42,14 @@ export default defineNuxtConfig({
 
   // 站点基础配置（通过环境变量覆盖）
   runtimeConfig: {
+    newConceptAudioDir,
     public: {
       siteName: process.env.SITE_NAME || '我的博客',
       siteDescription: process.env.SITE_DESCRIPTION || '记录思考，分享知识',
       siteUrl: process.env.SITE_URL || 'https://47.116.6.132',
       author: process.env.AUTHOR || 'sunlingyue',
       apiBase: process.env.API_BASE || 'https://47.116.6.132/api',
+      newConceptAudioAvailable,
     },
   },
 

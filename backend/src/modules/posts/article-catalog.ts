@@ -36,6 +36,7 @@ export const JAVASCRIPT = 'JavaScript 与编程语言核心机制'
 export const ONTOLOGY = '本体论与知识图谱'
 export const MCP = 'MCP 协议与 SDK 工程实践'
 export const HARNESS = 'DeepSeek Harness 源码解析'
+export const NEW_CONCEPT_ENGLISH_2 = '新概念英语第二册：从课文精读到英语实际运用'
 
 const frontendTopics = [
   ['JavaScript 与编程语言基础'],

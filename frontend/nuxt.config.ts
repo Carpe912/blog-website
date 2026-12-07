@@ -44,7 +44,7 @@ export default defineNuxtConfig({
   runtimeConfig: {
     newConceptAudioDir,
     public: {
-      siteName: process.env.SITE_NAME || '我的博客',
+      siteName: process.env.SITE_NAME || '一页浮光',
       siteDescription: process.env.SITE_DESCRIPTION || '记录思考，分享知识',
       siteUrl: process.env.SITE_URL || 'https://47.116.6.132',
       author: process.env.AUTHOR || 'sunlingyue',

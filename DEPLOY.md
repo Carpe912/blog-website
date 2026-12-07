@@ -254,7 +254,7 @@ nano .env
 
 ```env
 NUXT_PUBLIC_API_BASE=https://your-domain.com/api
-NUXT_PUBLIC_SITE_NAME=我的博客
+NUXT_PUBLIC_SITE_NAME=一页浮光
 NUXT_PUBLIC_SITE_DESCRIPTION=记录思考，分享知识
 NUXT_PUBLIC_SITE_URL=https://your-domain.com
 NUXT_PUBLIC_AUTHOR=你的名字

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { indexArticleGroups, type ArchivePost, type ArticleGroup, type ArticlePosition } from '~/utils/articleSeries'
+import { archiveSeriesOrder, indexArticleGroups, type ArchivePost, type ArticleGroup, type ArticlePosition } from '~/utils/articleSeries'
 
 definePageMeta({ layout: 'default' })
 
@@ -130,18 +130,41 @@ const seriesBySlug = computed(() => new Map(Array.from(articleGroups.value.posit
   [slug, positions.filter(position => position.kind === 'series')] as const,
 )))
 
+const sectionOrder = useCookie<string[]>('blog-section-order', {
+  maxAge: 60 * 60 * 24 * 365,
+  sameSite: 'lax',
+})
+const savedSeriesOrder = computed(() => new Set(Array.isArray(sectionOrder.value) ? sectionOrder.value : []))
+
 const seriesOptions = computed(() => {
-  const counts = new Map<string, number>()
+  const counts = new Map<string, { count: number; firstPostId: number }>()
   for (const post of allPosts.value) {
     const series = seriesBySlug.value.get(post.slug)
     const keys = series?.length ? series.map(position => position.groupKey) : [UNSECTIONED_KEY]
-    for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1)
+    for (const key of keys) {
+      const tally = counts.get(key)
+      if (tally) {
+        tally.count += 1
+        tally.firstPostId = Math.min(tally.firstPostId, post.id)
+      } else {
+        counts.set(key, { count: 1, firstPostId: post.id })
+      }
+    }
   }
-  return Array.from(counts, ([value, count]) => ({
+
+  const saved = new Map(Array.from(savedSeriesOrder.value, (key, index) => [key, index]))
+  return Array.from(counts, ([value, { count, firstPostId }]) => ({
     value,
     label: articleGroups.value.byKey.get(value)?.title ?? INDEPENDENT_LABEL,
     count,
-  })).sort((a, b) => compareSeriesOrder(a.value, b.value))
+    firstPostId,
+  })).sort((a, b) =>
+    Number(a.value === UNSECTIONED_KEY) - Number(b.value === UNSECTIONED_KEY)
+    || (saved.get(a.value) ?? saved.size) - (saved.get(b.value) ?? saved.size)
+    || (archiveSeriesOrder.get(a.value) ?? archiveSeriesOrder.size) - (archiveSeriesOrder.get(b.value) ?? archiveSeriesOrder.size)
+    || a.firstPostId - b.firstPostId
+    || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0),
+  )
 })
 
 const allTags = computed(() => {
@@ -188,7 +211,7 @@ function openArticleCatalog(slug: string, groupKey: string) {
 }
 
 // 归档按系列分组（卡片和列表共用）：一篇文章只归入第一个匹配的系列，
-// 没有系列的统一落到「独立文章」组；组内按篇目序号，组间按最近更新排，兜底组固定最后。
+// 没有系列的统一落到「独立文章」组；组内按篇目序号，组间沿用系列筛选的顺序。
 interface ArchiveRow {
   post: ArchivePost
   position?: ArticlePosition
@@ -199,7 +222,6 @@ interface ArchiveSection {
   key: string
   title: string
   rows: ArchiveRow[]
-  latest: number
 }
 
 const showSeriesNumber = computed(() => !query.value || selectedSeries.value.size === 1)
@@ -215,70 +237,11 @@ function archiveRow(post: ArchivePost): ArchiveRow {
   }
 }
 
-// 系列之间的顺序可以手动拖拽调整，顺序记在 cookie 里（独立文章组不参与，固定最后）
-const sectionOrder = useCookie<string[]>('blog-section-order', {
-  maxAge: 60 * 60 * 24 * 365,
-  sameSite: 'lax',
-})
-const orderIndex = computed(() => {
-  const index = new Map<string, number>()
-  for (const [position, key] of (sectionOrder.value ?? []).entries()) index.set(key, position)
-  return index
-})
-
-function compareSeriesOrder(a: string, b: string) {
-  if (a === UNSECTIONED_KEY || b === UNSECTIONED_KEY) {
-    return Number(a === UNSECTIONED_KEY) - Number(b === UNSECTIONED_KEY)
-  }
-  const order = orderIndex.value
-  const ai = order.get(a) ?? Infinity
-  const bi = order.get(b) ?? Infinity
-  return ai === bi ? 0 : ai - bi
-}
-
 watch(seriesOptions, (options) => {
   const available = new Set(options.map(({ value }) => value))
   const current = activeSeries.value.filter(key => available.has(key))
   if (current.length !== activeSeries.value.length) activeSeries.value = current
 }, { immediate: true })
-
-const draggingSection = ref<string | null>(null)
-const dragOverSection = ref<string | null>(null)
-
-function startSectionDrag(event: DragEvent, key: string) {
-  draggingSection.value = key
-  if (event.dataTransfer) {
-    event.dataTransfer.effectAllowed = 'move'
-    event.dataTransfer.setData('text/plain', key)
-  }
-}
-
-function dragSectionOver(event: DragEvent, key: string) {
-  if (!draggingSection.value || draggingSection.value === key) return
-  event.preventDefault()
-  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-  dragOverSection.value = key
-}
-
-function dropSection(key: string) {
-  const from = draggingSection.value
-  draggingSection.value = null
-  dragOverSection.value = null
-  if (!from || from === key) return
-
-  // 只在系列之间重排，独立文章组不参与
-  const keys = sections.value.map(section => section.key).filter(k => k !== UNSECTIONED_KEY)
-  const fromIndex = keys.indexOf(from)
-  const toIndex = keys.indexOf(key)
-  if (fromIndex < 0 || toIndex < 0) return
-  keys.splice(toIndex, 0, keys.splice(fromIndex, 1)[0])
-  sectionOrder.value = keys
-}
-
-function endSectionDrag() {
-  draggingSection.value = null
-  dragOverSection.value = null
-}
 
 const sections = computed<ArchiveSection[]>(() => {
   const map = new Map<string, ArchiveSection>()
@@ -292,12 +255,10 @@ const sections = computed<ArchiveSection[]>(() => {
         key,
         title: series?.title ?? INDEPENDENT_LABEL,
         rows: [],
-        latest: 0,
       }
       map.set(key, section)
     }
     section.rows.push(row)
-    section.latest = Math.max(section.latest, Date.parse(post.createdAt) || 0)
   }
 
   // 组内按篇目序号升序，读起来和目录一致；没有序号的（独立文章）保持时间倒序
@@ -305,8 +266,40 @@ const sections = computed<ArchiveSection[]>(() => {
     section.rows.sort((a, b) => (a.position?.index ?? 0) - (b.position?.index ?? 0))
   }
 
-  return [...map.values()].sort((a, b) => compareSeriesOrder(a.key, b.key) || b.latest - a.latest)
+  return seriesOptions.value.flatMap(({ value }) => {
+    const section = map.get(value)
+    return section ? [section] : []
+  })
 })
+
+const movableSeries = computed(() => sections.value.filter(({ key }) => key !== UNSECTIONED_KEY))
+const seriesMoves = [{ offset: -1, label: '上移' }, { offset: 1, label: '下移' }] as const
+
+async function moveSeries(index: number, offset: -1 | 1, event: MouseEvent) {
+  const source = movableSeries.value[index]
+  const target = movableSeries.value[index + offset]
+  if (!source || !target) return
+
+  const button = event.currentTarget as HTMLButtonElement
+  const restoreFocus = document.activeElement === button
+  // 在完整顺序中只交换这两个系列，保留筛选隐藏的系列和历史保存的位置。
+  const keys = Array.from(new Set([
+    ...savedSeriesOrder.value,
+    ...seriesOptions.value.map(({ value }) => value).filter(value => value !== UNSECTIONED_KEY),
+  ]))
+  const sourceIndex = keys.indexOf(source.key)
+  const targetIndex = keys.indexOf(target.key)
+  keys[sourceIndex] = target.key
+  keys[targetIndex] = source.key
+  sectionOrder.value = keys
+
+  await nextTick()
+  if (restoreFocus && document.activeElement !== button) {
+    button.closest('header')?.querySelector('button')?.focus({ preventScroll: true })
+    button.focus({ preventScroll: true })
+  }
+  button.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+}
 
 const displayedSections = computed<ArchiveSection[]>(() => {
   if (!query.value) return sections.value
@@ -316,7 +309,6 @@ const displayedSections = computed<ArchiveSection[]>(() => {
     key: 'search-results',
     title: '搜索结果',
     rows,
-    latest: 0,
   }]
 })
 
@@ -405,7 +397,7 @@ function formatDate(date: string) {
             v-if="!query && sections.length > 1"
             type="button"
             class="flex min-h-[2.625rem] shrink-0 items-center rounded-md border border-[var(--reader-line)] px-2.5 text-sm text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-ink)]"
-            :title="allCollapsed ? '展开所有分组' : '折叠所有分组后可拖动调整系列顺序'"
+            :title="allCollapsed ? '展开所有分组' : '折叠所有分组'"
             @click="toggleAllSections"
           >
             {{ allCollapsed ? '全部展开' : '全部折叠' }}
@@ -493,22 +485,12 @@ function formatDate(date: string) {
       </div>
 
       <div v-if="displayedSections.length" class="mt-4 space-y-4">
-        <section
-          v-for="section in displayedSections"
-          :key="section.key"
-          class="archive-section"
-          :class="[
-            draggingSection === section.key && 'is-dragging',
-            dragOverSection === section.key && 'is-drop-target',
-          ]"
-          @dragover="dragSectionOver($event, section.key)"
-          @drop.prevent="dropSection(section.key)"
-        >
-          <header v-if="!query" class="archive-section-head flex items-start gap-2 pb-1.5">
+        <section v-for="(section, index) in displayedSections" :key="section.key" class="archive-section">
+          <header v-if="!query" class="archive-section-head flex w-fit max-w-full items-center gap-2 pb-1.5">
             <button
               type="button"
               class="group/head flex min-h-6 min-w-0 max-w-full items-start gap-1.5 py-0.5 text-left"
-              :class="collapsedSections.has(section.key) ? 'flex-none' : 'flex-1'"
+              :aria-label="`${section.title}，${section.rows.length} 篇`"
               :aria-expanded="!collapsedSections.has(section.key)"
               :aria-controls="`section-${section.key}`"
               @click="toggleSection(section.key)"
@@ -524,31 +506,34 @@ function formatDate(date: string) {
               >
                 <path d="m4 6 4 4 4-4" />
               </svg>
-              <span class="min-w-0 flex-1 break-words leading-snug">
-                <span class="reader-display text-[15px] font-bold transition-colors group-hover/head:text-[var(--reader-accent)]">{{ section.title }}</span>
-                <span class="ml-2 whitespace-nowrap text-xs tabular-nums text-[var(--reader-muted)]">{{ section.rows.length }} 篇</span>
+              <span class="reader-display min-w-0 break-words text-[15px] font-bold leading-snug transition-colors group-hover/head:text-[var(--reader-accent)]">
+                {{ section.title }}
               </span>
             </button>
-            <button
-              v-if="!selectedSeries.size && section.key !== UNSECTIONED_KEY && collapsedSections.has(section.key)"
-              type="button"
-              draggable="true"
-              class="section-drag hidden shrink-0 cursor-grab self-center rounded p-1 text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-ink)] active:cursor-grabbing lg:block"
-              aria-label="拖动调整系列顺序"
-              title="拖动调整系列顺序"
-              @click.stop
-              @dragstart="startSectionDrag($event, section.key)"
-              @dragend="endSectionDrag"
+            <div
+              class="archive-section-meta grid shrink-0 items-center"
+              :class="index < movableSeries.length && movableSeries.length > 1 && 'can-reorder'"
             >
-              <svg class="h-4 w-4" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <circle cx="6" cy="4" r="1.4" />
-                <circle cx="10" cy="4" r="1.4" />
-                <circle cx="6" cy="8" r="1.4" />
-                <circle cx="10" cy="8" r="1.4" />
-                <circle cx="6" cy="12" r="1.4" />
-                <circle cx="10" cy="12" r="1.4" />
-              </svg>
-            </button>
+              <span aria-hidden="true" class="archive-section-count whitespace-nowrap text-xs tabular-nums text-[var(--reader-muted)]">
+                {{ section.rows.length }} 篇
+              </span>
+              <div v-if="index < movableSeries.length && movableSeries.length > 1" class="archive-section-actions flex items-center gap-0.5 rounded-md border border-[var(--reader-line)] bg-[var(--reader-surface)] px-0.5">
+                <button
+                  v-for="{ offset, label } in seriesMoves"
+                  :key="offset"
+                  type="button"
+                  class="archive-series-move grid size-6 place-items-center rounded text-[var(--reader-muted)] transition-colors"
+                  :aria-label="`${label} ${section.title}`"
+                  :aria-disabled="!movableSeries[index + offset]"
+                  :title="label"
+                  @click="moveSeries(index, offset, $event)"
+                >
+                  <svg aria-hidden="true" class="size-3.5" :class="offset === 1 && 'rotate-180'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M8 13V3m-4 4 4-4 4 4" />
+                  </svg>
+                </button>
+              </div>
+            </div>
           </header>
 
           <div v-show="!collapsedSections.has(section.key)" :id="`section-${section.key}`">
@@ -618,7 +603,6 @@ function formatDate(date: string) {
             <ArchiveArticleList
               v-else
               :rows="section.rows"
-              :group-topics="!query"
               :show-series-number="showSeriesNumber"
               :active-tags="activeTags"
               @toggle-tag="toggleTag"
@@ -670,18 +654,29 @@ function formatDate(date: string) {
   transform: rotate(-90deg);
 }
 
-/* 拖拽排序：拖动中的组半透明，目标位置顶部画一条强调色线 */
-.archive-section.is-dragging {
-  opacity: 0.45;
+.archive-section-meta > * {
+  grid-area: 1 / 1;
 }
 
-.archive-section.is-drop-target {
-  box-shadow: 0 -2px 0 var(--reader-accent);
+.archive-series-move[aria-disabled='true'] {
+  opacity: 0.4;
 }
 
-.section-drag:focus-visible {
-  outline: 2px solid var(--reader-accent);
-  outline-offset: 2px;
+.archive-series-move[aria-disabled='false']:is(:hover, :focus-visible) {
+  background: var(--reader-paper);
+  color: var(--reader-accent);
+}
+
+@media (hover: hover) {
+  .archive-section-head:not(:hover, :focus-within) .archive-section-actions,
+  .archive-section-head:is(:hover, :focus-within) .can-reorder .archive-section-count {
+    visibility: hidden;
+  }
+}
+
+@media (hover: none) {
+  .can-reorder .archive-section-count { visibility: hidden; }
+  .archive-series-move { @apply size-8; }
 }
 
 .card-placement {

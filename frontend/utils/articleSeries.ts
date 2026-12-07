@@ -59,6 +59,23 @@ const descriptions = new Map([
   [HARNESS, '理解 Agent 运行时、插件体系和状态管理。'],
 ])
 
+// 保留首页已有的系列顺序，后续系列按首次收录顺序接在末尾。
+export const archiveSeriesOrder = new Map([
+  HARNESS,
+  '新概念英语第二册：从课文精读到英语实际运用',
+  AI_ENGINEERING,
+  'Node.js 底层原理与工程实践',
+  FRONTEND,
+  'AI 时代前端工程能力扩展阅读',
+  'Agent 工程师核心技术问答：从基础原理到企业级架构',
+  'Web Accessibility 与无障碍工程',
+  'HTML、CSS 与浏览器布局原理',
+  'Text-to-SQL、业务语义建模与 Agent 查询引擎',
+  ONTOLOGY,
+  MCP,
+  JAVASCRIPT,
+].map((title, index) => [seriesKey(title), index]))
+
 function seriesKey(title: string) {
   return `series:${title}`
 }

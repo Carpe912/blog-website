@@ -48,7 +48,7 @@ export class CreatePostDto extends PostMembershipDto {
   content: string;
 
   /**
-   * 可选：留空时由模型根据正文自动生成
+   * 可选：留空时在发布阶段根据正文生成
    */
   @IsOptional()
   @IsString()

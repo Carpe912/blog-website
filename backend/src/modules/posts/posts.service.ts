@@ -201,6 +201,8 @@ const POST_SELECT = {
  */
 const POST_LIST_SELECT = POST_SELECT;
 
+type PostText = { id: number; title: string; content: string };
+
 function linkedIds(post: {
   outgoingLinks?: { targetId: number }[];
   incomingLinks?: { sourceId: number }[];
@@ -420,11 +422,12 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
         : { series: dto.series, topic: dto.topic },
     ]);
 
-    // 摘要与标签都靠模型生成，并行跑，避免串行等待
-    const [excerpt, tagNames] = await Promise.all([
-      this.resolveExcerpt(dto.title, dto.content, dto.excerpt),
-      this.proposeTags(dto.title, dto.content),
-    ]);
+    const [excerpt, tagNames] = published
+      ? await Promise.all([
+        this.resolveExcerpt(dto.title, dto.content, dto.excerpt),
+        this.proposeTags(dto.title, dto.content),
+      ])
+      : [dto.excerpt?.trim() || null, []];
 
     const created = await writeWithLinks(this.prisma.post.create({
       data: {
@@ -444,7 +447,7 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     // 标签在响应前写入：接口一返回，文章就带标签，调用方无需传参
     if (tagNames.length > 0) {
       try {
-        await this.applyTags(created.id, tagNames);
+        await this.applyTags(created, tagNames);
       } catch (err) {
         this.logger.error(`文章 #${created.id} 标签写入失败`, err);
       }
@@ -452,15 +455,15 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
 
     // 异步提取 AI 关键词（不阻塞响应）
     if (published) {
-      this._asyncRefreshKeywords(created.id, created.title, dto.content);
+      this._asyncRefreshKeywords(created);
+      this.invalidateCorpusCache();
     }
 
-    this.invalidateCorpusCache();
     return this.findOne(created.id);
   }
 
   async update(id: number, dto: UpdatePostDto) {
-    const current: any = await this.findOne(id);
+    const current = await this.findOne(id);
     const { published, excerpt, slug, memberships, series, topic, associatedPostIds, ...postData } = dto;
     if (associatedPostIds?.includes(id)) throw new BadRequestException('不能关联当前文章');
 
@@ -472,14 +475,15 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
       if (conflict) throw new ConflictException('slug 已存在');
     }
 
-    // 摘要：显式传入优先；否则在正文变化或原摘要为空时重新生成
+    const nextPublished = published ?? current.published;
     const contentChanged =
       postData.content !== undefined && postData.content !== current.content;
-    let nextExcerpt = current.excerpt ?? null;
-
+    const generateExcerpt = nextPublished && excerpt === undefined
+      && (!current.excerpt || (current.published && contentChanged));
+    let nextExcerpt: string | null | undefined;
     if (excerpt !== undefined) {
       nextExcerpt = excerpt?.trim() || null;
-    } else if (contentChanged || !nextExcerpt) {
+    } else if (generateExcerpt) {
       nextExcerpt = await this.resolveExcerpt(
         postData.title ?? current.title,
         postData.content ?? current.content,
@@ -496,16 +500,25 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     const data: Prisma.PostUpdateInput = {
       ...postData,
       ...(slug ? { slug } : {}),
-      excerpt: nextExcerpt,
+      ...(nextExcerpt !== undefined ? { excerpt: nextExcerpt } : {}),
       ...(published !== undefined ? { published } : {}),
       ...(publishedAt !== undefined ? { publishedAt } : {}),
       ...(associatedPostIds === undefined ? {} : {
         outgoingLinks: { deleteMany: {}, create: createLinks(associatedPostIds) },
       }),
     };
-    if (memberships === undefined && (series !== undefined || topic !== undefined)) {
+    const where: Prisma.PostWhereUniqueInput = {
+      id,
+      published: current.published,
+      ...(generateExcerpt ? {
+        excerpt: current.excerpt,
+        ...(postData.title === undefined ? { title: current.title } : {}),
+        ...(postData.content === undefined ? { content: current.content } : {}),
+      } : {}),
+    };
+    const write = memberships === undefined && (series !== undefined || topic !== undefined)
       // 兼容旧接口的局部更新，读取第一项时锁定行，保留已保存的其他归属。
-      await writeWithLinks(this.prisma.$transaction(async tx => {
+      ? this.prisma.$transaction(async tx => {
         const [row] = await tx.$queryRaw<{ memberships: ArticleCatalog[] }[]>`
           SELECT "memberships" FROM "Post" WHERE "id" = ${id} FOR UPDATE
         `;
@@ -515,45 +528,27 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
           series: series === undefined ? first?.series : series,
           topic: topic === undefined ? first?.topic : topic,
         }, ...rest]);
-        await tx.post.update({ where: { id }, data: { ...data, ...catalogFields(next) } });
-      }), Boolean(associatedPostIds?.length));
-    } else {
-      await writeWithLinks(this.prisma.post.update({
-        where: { id },
+        return tx.post.update({ where, data: { ...data, ...catalogFields(next) } });
+      })
+      : this.prisma.post.update({
+        where,
         data: memberships === undefined ? data : { ...data, ...catalogFields(normalizeMemberships(memberships)) },
-      }), Boolean(associatedPostIds?.length));
-    }
-
-    const updated: any = await this.findOne(id);
-    this.invalidateCorpusCache();
-
-    // 内容/标题变化或首次发布时重新提取关键词
-    const needsRefresh =
-      (published === true && !current.published) ||
-      (postData.title && postData.title !== current.title) ||
-      contentChanged;
-
-    if (needsRefresh && updated.published) {
-      const raw = await this.prisma.post.findUnique({
-        where: { id },
-        select: { title: true, content: true },
       });
-      if (raw) this._asyncRefreshKeywords(id, raw.title, raw.content);
+    try {
+      await writeWithLinks(write, Boolean(associatedPostIds?.length));
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException('文章已变化，请刷新后重试');
+      }
+      throw error;
     }
 
-    // 标签：首次发布、标题/正文变化，或文章还没有标签时重新生成。
-    const tagsStale =
-      (published === true && !current.published) ||
-      (postData.title != null && postData.title !== current.title) ||
-      contentChanged ||
-      (current.tags?.length ?? 0) === 0;
-
-    if (tagsStale) {
-      this._asyncRefreshTags(
-        id,
-        postData.title ?? current.title,
-        postData.content ?? current.content,
-      );
+    const updated = await this.findOne(id);
+    if (current.published || updated.published) this.invalidateCorpusCache();
+    if (updated.published) {
+      const needsRefresh = !current.published || updated.title !== current.title || updated.content !== current.content;
+      if (needsRefresh) this._asyncRefreshKeywords(updated);
+      if (needsRefresh || updated.tags.length === 0) this._asyncRefreshTags(updated);
     }
 
     return updated;
@@ -562,7 +557,7 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
   async remove(id: number) {
     await this.findOne(id);
     const removed = await this.prisma.post.delete({ where: { id } });
-    this.invalidateCorpusCache();
+    if (removed.published) this.invalidateCorpusCache();
     return removed;
   }
 
@@ -570,22 +565,21 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
   async refreshKeywords(id: number) {
     const post = await this.prisma.post.findUnique({
       where: { id },
-      select: { title: true, content: true },
+      select: { id: true, title: true, content: true, published: true },
     });
     if (!post) throw new NotFoundException(`文章 #${id} 不存在`);
 
+    if (!post.published) throw new BadRequestException('文章发布后才能刷新关键词');
     const keywords = await this.ai.extractKeywords(post.title, post.content);
 
+    let written: boolean;
     try {
-      await (this.prisma.post as any).update({
-        where: { id },
-        data: { aiKeywords: keywords },
-      });
+      written = await this.writeKeywords(post, keywords);
     } catch {
       return { id, aiKeywords: keywords, warning: '数据库迁移尚未执行，关键词未持久化' };
     }
+    if (!written) throw new ConflictException('文章内容或发布状态已变化，请重试');
 
-    this.invalidateCorpusCache();
     return { id, aiKeywords: keywords };
   }
 
@@ -593,17 +587,19 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
   async refreshTags(id: number) {
     const post = await this.prisma.post.findUnique({
       where: { id },
-      select: { title: true, content: true },
+      select: { id: true, title: true, content: true, published: true },
     });
     if (!post) throw new NotFoundException(`文章 #${id} 不存在`);
 
-    const tags = await this.syncTags(id, post.title, post.content);
+    if (!post.published) throw new BadRequestException('文章发布后才能刷新标签');
+    const tags = await this.syncTags(post);
     return { id, tags };
   }
 
   // ── 给存量文章补标签（管理接口，逐篇调用模型，按 id 升序）───────────────
   async backfillTags(limit = 50) {
     const posts = await this.prisma.post.findMany({
+      where: { published: true },
       select: { id: true },
       orderBy: { id: 'asc' },
       take: Math.min(Math.max(limit, 1), 200),
@@ -692,6 +688,7 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   private async loadPostsForTags() {
     return this.prisma.post.findMany({
+      where: { published: true },
       select: { id: true, title: true, excerpt: true, content: true },
       orderBy: { id: 'asc' },
     });
@@ -704,11 +701,8 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     });
   }
 
-  /** 按给定词表重打全部文章，清理已无关联的旧标签。 */
-  private async retagAll(
-    vocabulary: string[],
-    posts: { id: number; title: string; content: string }[],
-  ) {
+  /** 按给定词表重打已发布文章，清理已无关联的旧标签。 */
+  private async retagAll(vocabulary: string[], posts: PostText[]) {
     for (const name of vocabulary) {
       await this.ensureTag(name);
     }
@@ -723,11 +717,10 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
         if (tags.length === 0) {
           tags = this.fallbackTags(post.title, post.content, vocabulary);
         }
-        if (tags.length === 0) {
+        if (tags.length === 0 || !(await this.applyTags(post, tags))) {
           failures.push(post.id);
           continue;
         }
-        await this.applyTags(post.id, tags);
         retagged += 1;
       } catch (err) {
         this.logger.error(`文章 #${post.id} 重打标签失败`, err);
@@ -1078,31 +1071,37 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** 生成标签并写入关联，返回实际落库的标签 */
-  private async syncTags(id: number, title: string, content: string) {
-    const names = await this.proposeTags(title, content);
-    if (names.length === 0) return [];
-    await this.applyTags(id, names);
+  private async syncTags(post: PostText) {
+    const names = await this.proposeTags(post.title, post.content);
+    if (names.length === 0 || !(await this.applyTags(post, names))) return [];
+    this.invalidateCorpusCache();
     return this.prisma.tag.findMany({
-      where: { posts: { some: { postId: id } } },
+      where: { posts: { some: { postId: post.id } } },
       select: { id: true, name: true, slug: true },
       orderBy: { name: 'asc' },
     });
   }
 
   /** 把标签名写入 PostTag（整体替换，保证与最新正文一致） */
-  private async applyTags(postId: number, names: string[]): Promise<void> {
+  private async applyTags({ id, title, content }: PostText, names: string[]): Promise<boolean> {
     const tagIds: number[] = [];
     for (const name of names) {
       tagIds.push(await this.ensureTag(name));
     }
 
-    await this.prisma.$transaction([
-      this.prisma.postTag.deleteMany({ where: { postId } }),
-      this.prisma.postTag.createMany({
-        data: tagIds.map((tagId) => ({ postId, tagId })),
+    return this.prisma.$transaction(async tx => {
+      const [current] = await tx.$queryRaw<{ id: number }[]>`
+        SELECT "id" FROM "Post" WHERE "id" = ${id} AND "published"
+          AND "title" = ${title} AND "content" = ${content} FOR UPDATE
+      `;
+      if (!current) return false;
+      await tx.postTag.deleteMany({ where: { postId: id } });
+      await tx.postTag.createMany({
+        data: tagIds.map((tagId) => ({ postId: id, tagId })),
         skipDuplicates: true,
-      }),
-    ]);
+      });
+      return true;
+    });
   }
 
   /** 按名称取标签 id，不存在则新建（slug 冲突时自动加后缀）*/
@@ -1139,32 +1138,31 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   // ── 私有：fire-and-forget 标签刷新 ───────────────────────────────────────
-  private _asyncRefreshTags(id: number, title: string, content: string): void {
-    this.syncTags(id, title, content).catch((err) => {
-      this.logger.error(`文章 #${id} 标签刷新失败`, err);
+  private _asyncRefreshTags(post: PostText): void {
+    this.syncTags(post).catch((err) => {
+      this.logger.error(`文章 #${post.id} 标签刷新失败`, err);
     });
   }
 
   // ── 私有：fire-and-forget 关键词提取 ─────────────────────────────────────
-  private _asyncRefreshKeywords(id: number, title: string, content: string): void {
+  private _asyncRefreshKeywords(post: PostText): void {
     this.ai
-      .extractKeywords(title, content)
-      .then(async (keywords) => {
-        if (keywords.length === 0) return;
-        try {
-          await (this.prisma.post as any).update({
-            where: { id },
-            data: { aiKeywords: keywords },
-          });
-          // 关键词变了，相关文章要重新算
-          this.invalidateCorpusCache();
-        } catch {
-          // 迁移尚未执行，静默忽略
-        }
+      .extractKeywords(post.title, post.content)
+      .then(keywords => {
+        if (keywords.length > 0) return this.writeKeywords(post, keywords);
       })
       .catch(() => {
         /* 静默失败 */
       });
+  }
+
+  private async writeKeywords({ id, title, content }: PostText, keywords: string[]) {
+    const { count } = await this.prisma.post.updateMany({
+      where: { id, title, content, published: true },
+      data: { aiKeywords: keywords },
+    });
+    if (count > 0) this.invalidateCorpusCache();
+    return count > 0;
   }
 
   // ── 工具 ─────────────────────────────────────────────────────────────────

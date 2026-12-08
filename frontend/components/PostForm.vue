@@ -6,7 +6,7 @@ import type { PostAssociationOption } from '~/composables/useApi'
  * PostForm — 沉浸式写作界面
  *
  * 设计参考飞书文档：顶部轻量操作栏 + 大字号标题 + 宽幅正文编辑区。
- * Slug 与摘要由后端自动生成，表单不再暴露这些字段。
+ * 后端在保存时生成文章链接，在发布时补充摘要。
  */
 const props = defineProps<{
   initial?: any
@@ -218,7 +218,7 @@ const router = useRouter()
 
       <!-- 辅助信息 -->
       <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 dark:text-ink-400">
-        <span>链接与摘要将自动生成</span>
+        <span>链接保存时生成，摘要和标签发布时生成</span>
         <span class="text-slate-300 dark:text-ink-600">·</span>
         <span>支持 Markdown 快捷输入</span>
       </div>

@@ -222,7 +222,7 @@ const TOOLS = [
     name: "create_post",
     title: "新建文章（可直接发布）",
     description:
-      "把一篇文章写入博客。生成系列文章时主动填写 memberships，沿用现有目录名称，并把每个主题与其所属系列放在同一项。归属不明确时可省略。默认存为草稿；传 publish=true 则立即发布。正文优先用 HTML，纯 Markdown 会自动转换。摘要与标签由后端生成。",
+      "把一篇文章写入博客。生成系列文章时主动填写 memberships，沿用现有目录名称，并把每个主题与其所属系列放在同一项。归属不明确时可省略。默认存为草稿；传 publish=true 则立即发布。正文优先用 HTML，纯 Markdown 会自动转换。后端在发布时生成缺失的摘要和标签。",
     inputSchema: {
       type: "object",
       properties: {
@@ -231,7 +231,7 @@ const TOOLS = [
           type: "string",
           description: "文章正文，推荐 HTML 片段（<h2>、<p>、<ul>、<pre><code> 等）；仅当完全不含标签时按 Markdown 处理",
         },
-        excerpt: { type: "string", maxLength: 500, description: "可选摘要，留空由后端自动生成" },
+        excerpt: { type: "string", maxLength: 500, description: "可选摘要，留空时在发布阶段自动生成" },
         memberships: { ...membershipArray, description: "可选。每项是一组系列和主题，两者可只填其一。传 [] 表示独立文章" },
         series: { type: "string", maxLength: 160, description: "旧版单组归属的系列名称。传 memberships 时以数组为准" },
         topic: { type: "string", maxLength: 160, description: "旧版单组归属的主题名称。传 memberships 时以数组为准" },
@@ -248,7 +248,7 @@ const TOOLS = [
     name: "update_post",
     title: "更新文章",
     description:
-      "按 id 修改已有文章（草稿或已发布都可以）。只更新传入的字段；正文优先 HTML，纯 Markdown 会自动转换。改标题或正文后，摘要与标签会由后端重新生成。",
+      "按 id 修改已有文章（草稿或已发布都可以）。正文优先 HTML，纯 Markdown 会自动转换。发布时补充缺失的摘要；已发布文章的正文变化时重算摘要，标题或正文变化时重算标签。草稿仅保存传入的内容。",
     inputSchema: {
       type: "object",
       properties: {
@@ -258,7 +258,7 @@ const TOOLS = [
           type: "string",
           description: "新正文，推荐 HTML 片段；仅当完全不含标签时按 Markdown 处理；不传则不改",
         },
-        excerpt: { type: "string", maxLength: 500, description: "新摘要，不传则不改" },
+        excerpt: { type: "string", maxLength: 500, description: "可选的手写摘要，优先使用传入值" },
         memberships: { ...membershipArray, description: "替换全部归属。省略保留原归属，传 [] 清空" },
         series: { type: "string", maxLength: 160, description: "修改第一项归属的系列名称。空字符串清除该字段" },
         topic: { type: "string", maxLength: 160, description: "修改第一项归属的主题名称。空字符串清除该字段" },
@@ -444,14 +444,13 @@ function createServer() {
 
         const updated = await apiPatch(`/posts/${id}`, patch);
         const tags = (updated.tags || []).map((t) => t.name).join("、");
-        const touchedContent = Boolean(patch.title || patch.content);
         const lines = [
           `已更新：id=${updated.id}`,
           `标题：${updated.title}`,
           `slug：${updated.slug}`,
           ...membershipLines(updated),
           `状态：${updated.published ? "已发布" : "草稿"}`,
-          `标签：${tags || "（未生成）"}${touchedContent ? "（正文有改动，标签正在后台重算）" : ""}`,
+          `标签：${tags || (updated.published ? "（未生成）" : "（发布时生成）")}`,
         ];
         if (updated.published) lines.push(`文章链接：https://47.116.6.132/blog/${updated.slug}`);
         lines.push(`后台编辑：https://47.116.6.132/admin/posts/${updated.id}`);

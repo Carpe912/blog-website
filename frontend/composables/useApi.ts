@@ -28,7 +28,12 @@ function adminHeaders(token?: string | null): Record<string, string> {
 function getBaseUrl() {
   // useRuntimeConfig 在 composable 中可用
   try {
-    return useRuntimeConfig().public.apiBase as string
+    const { apiBase, legacySiteUrl, siteUrl } = useRuntimeConfig().public
+    // 正式域名和旧 IP 入口都由同一台服务器代理 /api。
+    if (import.meta.client && location.origin === legacySiteUrl && apiBase === `${siteUrl.replace(/\/$/, '')}/api`) {
+      return '/api'
+    }
+    return apiBase
   } catch {
     return 'http://localhost:3001/api'
   }
@@ -45,6 +50,16 @@ async function apiFetch<T>(path: string, options: RequestInit = {}, baseURL = ge
   // DELETE 接口返回 204 No Content，res 为空
   if (!res || typeof res !== 'object') return res as T
   return ('data' in res ? res.data : res) as T
+}
+
+export function useAdminAuthApi() {
+  const baseURL = getBaseUrl()
+  return {
+    login: (password: string) => apiFetch<{ token: string }>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }, baseURL),
+  }
 }
 
 // ---- Posts ----

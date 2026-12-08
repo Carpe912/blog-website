@@ -90,22 +90,25 @@ const loading = ref(false)
 const error = ref('')
 const router = useRouter()
 const route = useRoute()
+const auth = useAdminAuthApi()
+const adminToken = useCookie<string | null>('admin_token', {
+  maxAge: 60 * 60 * 24,
+  sameSite: 'strict',
+  secure: import.meta.client && location.protocol === 'https:',
+})
 
 async function handleLogin() {
   loading.value = true
   error.value = ''
   try {
-    const config = useRuntimeConfig()
-    const res = await $fetch<{ data: { token: string } }>(`${config.public.apiBase}/auth/login`, {
-      method: 'POST',
-      body: { password: password.value },
-    })
-    useCookie('admin_token', { maxAge: 60 * 60 * 24, sameSite: 'strict', secure: location.protocol === 'https:' }).value = res.data.token
+    const { token } = await auth.login(password.value)
+    adminToken.value = token
     const returnTo = route.query.returnTo
     const validReturn = typeof returnTo === 'string' && (returnTo === '/' || /^\/blog\/[^\\?#]+$/.test(returnTo))
     await router.push(validReturn ? returnTo : '/admin')
-  } catch {
-    error.value = '密码错误，请重试'
+  } catch (cause) {
+    const status = (cause as { statusCode?: number } | null)?.statusCode
+    error.value = status === 401 ? '密码错误，请重试' : '暂时无法登录，请稍后重试'
   } finally {
     loading.value = false
   }

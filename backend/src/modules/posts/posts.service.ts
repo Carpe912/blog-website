@@ -3,11 +3,13 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ARCHIVE_SERIES_ORDER_ID } from '../../prisma/patch-archive-series-order';
 import { AiService } from './ai.service';
 import { EmbeddingService, cosineSimilarity } from './embedding.service';
 import { CreatePostDto } from './dto/create-post.dto';
 import { UpdatePostDto } from './dto/update-post.dto';
 import { QueryPostDto } from './dto/query-post.dto';
+import { UpdateArchiveSeriesOrderDto } from './dto/update-archive-series-order.dto';
 import { TAG_RULES } from './tag-vocabulary';
 import { inferLegacyCatalog, normalizeMemberships, readCatalogHeader, type ArticleCatalog } from './article-catalog';
 import { ChapterSearchService, normalizeSearchText } from './chapter-search.service';
@@ -242,6 +244,28 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
 
   onModuleDestroy() {
     if (this.chapterRefresh) clearTimeout(this.chapterRefresh);
+  }
+
+  getArchiveSeriesOrder() {
+    return this.prisma.archiveSeriesOrder.findUniqueOrThrow({
+      where: { id: ARCHIVE_SERIES_ORDER_ID },
+      select: { keys: true, revision: true },
+    });
+  }
+
+  async updateArchiveSeriesOrder({ keys, revision }: UpdateArchiveSeriesOrderDto) {
+    try {
+      return await this.prisma.archiveSeriesOrder.update({
+        where: { id: ARCHIVE_SERIES_ORDER_ID, revision },
+        data: { keys, revision: { increment: 1 } },
+        select: { keys: true, revision: true },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new ConflictException('系列顺序已更新，请刷新后重试');
+      }
+      throw error;
+    }
   }
 
   async findAll(query: QueryPostDto) {

@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Put,
   Patch,
   Delete,
   Param,
@@ -20,6 +21,7 @@ import { PostsService } from './posts.service';
 import { CreatePostDto } from './dto/create-post.dto';
 import { UpdatePostDto } from './dto/update-post.dto';
 import { QueryPostDto } from './dto/query-post.dto';
+import { UpdateArchiveSeriesOrderDto } from './dto/update-archive-series-order.dto';
 
 @Controller('posts')
 export class PostsController {
@@ -73,6 +75,18 @@ export class PostsController {
   @Header('Cache-Control', 'private, no-store')
   associationOptions() {
     return this.postsService.findAssociationOptions();
+  }
+
+  @Get('archive-series-order')
+  @Header('Cache-Control', 'no-store')
+  archiveSeriesOrder() {
+    return this.postsService.getArchiveSeriesOrder();
+  }
+
+  @Put('archive-series-order')
+  @UseGuards(AdminGuard)
+  updateArchiveSeriesOrder(@Body() dto: UpdateArchiveSeriesOrderDto) {
+    return this.postsService.updateArchiveSeriesOrder(dto);
   }
 
   @Get(':id/association-settings')

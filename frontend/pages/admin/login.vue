@@ -102,7 +102,8 @@ async function handleLogin() {
     })
     useCookie('admin_token', { maxAge: 60 * 60 * 24, sameSite: 'strict', secure: location.protocol === 'https:' }).value = res.data.token
     const returnTo = route.query.returnTo
-    await router.push(typeof returnTo === 'string' && /^\/blog\/[^\\?#]+$/.test(returnTo) ? returnTo : '/admin')
+    const validReturn = typeof returnTo === 'string' && (returnTo === '/' || /^\/blog\/[^\\?#]+$/.test(returnTo))
+    await router.push(validReturn ? returnTo : '/admin')
   } catch {
     error.value = '密码错误，请重试'
   } finally {

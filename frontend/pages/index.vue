@@ -5,6 +5,12 @@ definePageMeta({ layout: 'default' })
 
 const config = useRuntimeConfig()
 const postsApi = usePostsApi()
+const adminToken = useCookie<string | null>('admin_token')
+const archiveOrderApi = useArchiveSeriesOrderApi(() => adminToken.value)
+const legacyOrder = useCookie<string[]>('blog-section-order', { readonly: true })
+const savingOrder = ref(false)
+const orderLoginRequired = ref(false)
+const orderMessage = ref('')
 
 // ── 显示方式：卡片 / 列表 ────────────────────────────────────────────────
 // 默认列表（信息密度高、按系列分组好扫读），需要摘要卡片时再切到卡片视图。
@@ -30,13 +36,17 @@ useSeoMeta({
   ogDescription: config.public.siteDescription,
 })
 
-const { data: postsData, error } = await useAsyncData('listed-posts', () =>
+const postsRequest = useAsyncData('listed-posts', () =>
   postsApi.list({ published: 'true', listed: 'true', limit: 1000 }),
   {
     // 从详情页返回首页时复用已加载的列表，避免每次都重新拉全量数据
     getCachedData: key => useNuxtApp().payload.data[key] ?? useNuxtApp().static.data[key],
   },
 )
+const orderRequest = useAsyncData('archive-series-order', archiveOrderApi.get)
+const [{ data: postsData, error }, {
+  data: sectionOrder, error: orderError, pending: loadingOrder, refresh: refreshOrder,
+}] = await Promise.all([postsRequest, orderRequest])
 
 const allPosts = computed<ArchivePost[]>(() => {
   const list = (postsData.value?.data ?? []) as ArchivePost[]
@@ -130,12 +140,6 @@ const seriesBySlug = computed(() => new Map(Array.from(articleGroups.value.posit
   [slug, positions.filter(position => position.kind === 'series')] as const,
 )))
 
-const sectionOrder = useCookie<string[]>('blog-section-order', {
-  maxAge: 60 * 60 * 24 * 365,
-  sameSite: 'lax',
-})
-const savedSeriesOrder = computed(() => new Set(Array.isArray(sectionOrder.value) ? sectionOrder.value : []))
-
 const seriesOptions = computed(() => {
   const counts = new Map<string, { count: number; firstPostId: number }>()
   for (const post of allPosts.value) {
@@ -152,7 +156,7 @@ const seriesOptions = computed(() => {
     }
   }
 
-  const saved = new Map(Array.from(savedSeriesOrder.value, (key, index) => [key, index]))
+  const saved = new Map((sectionOrder.value?.keys ?? []).map((key, index) => [key, index]))
   return Array.from(counts, ([value, { count, firstPostId }]) => ({
     value,
     label: articleGroups.value.byKey.get(value)?.title ?? INDEPENDENT_LABEL,
@@ -274,6 +278,51 @@ const sections = computed<ArchiveSection[]>(() => {
 
 const movableSeries = computed(() => sections.value.filter(({ key }) => key !== UNSECTIONED_KEY))
 const seriesMoves = [{ offset: -1, label: '上移' }, { offset: 1, label: '下移' }] as const
+const canManageOrder = computed(() => Boolean(adminToken.value) && !orderLoginRequired.value)
+const canReorder = computed(() => canManageOrder.value && Boolean(sectionOrder.value) && movableSeries.value.length > 1)
+const allSeriesKeys = computed(() => seriesOptions.value.map(({ value }) => value).filter(key => key !== UNSECTIONED_KEY))
+const importableOrder = computed(() => {
+  if (!canManageOrder.value || sectionOrder.value?.revision !== 0 || !Array.isArray(legacyOrder.value)) return []
+  const currentKeys = new Set(allSeriesKeys.value)
+  return [...new Set(legacyOrder.value.filter(key => currentKeys.has(key)))]
+})
+
+async function saveSeriesOrder(keys: string[]) {
+  if (!canManageOrder.value || !sectionOrder.value || savingOrder.value || loadingOrder.value) return false
+  savingOrder.value = true
+  orderMessage.value = '正在保存系列顺序…'
+  try {
+    sectionOrder.value = await archiveOrderApi.save({ keys, revision: sectionOrder.value.revision })
+    orderMessage.value = '系列顺序已保存'
+    return true
+  } catch (error) {
+    const status = (error as { statusCode?: number })?.statusCode
+    if (status === 401) {
+      orderLoginRequired.value = true
+      orderMessage.value = '登录已过期，请重新登录后调整顺序。'
+    } else if (status === 409) {
+      await refreshOrder()
+      orderMessage.value = orderError.value
+        ? '系列顺序已更新，读取最新顺序后可重试。'
+        : '已载入最新系列顺序，请重新调整。'
+    } else {
+      orderMessage.value = '保存系列顺序失败，请重试。'
+    }
+    return false
+  } finally {
+    savingOrder.value = false
+  }
+}
+
+function importSeriesOrder() {
+  if (!importableOrder.value.length) return
+  void saveSeriesOrder([...new Set([...importableOrder.value, ...allSeriesKeys.value])])
+}
+
+function retrySeriesOrder() {
+  orderMessage.value = ''
+  void refreshOrder()
+}
 
 async function moveSeries(index: number, offset: -1 | 1, event: MouseEvent) {
   const source = movableSeries.value[index]
@@ -284,16 +333,16 @@ async function moveSeries(index: number, offset: -1 | 1, event: MouseEvent) {
   const restoreFocus = document.activeElement === button
   // 在完整顺序中只交换这两个系列，保留筛选隐藏的系列和历史保存的位置。
   const keys = Array.from(new Set([
-    ...savedSeriesOrder.value,
-    ...seriesOptions.value.map(({ value }) => value).filter(value => value !== UNSECTIONED_KEY),
+    ...(sectionOrder.value?.keys ?? []),
+    ...allSeriesKeys.value,
   ]))
   const sourceIndex = keys.indexOf(source.key)
   const targetIndex = keys.indexOf(target.key)
   keys[sourceIndex] = target.key
   keys[targetIndex] = source.key
-  sectionOrder.value = keys
-
+  if (!(await saveSeriesOrder(keys))) return
   await nextTick()
+  if (!button.isConnected) return
   if (restoreFocus && document.activeElement !== button) {
     button.closest('header')?.querySelector('button')?.focus({ preventScroll: true })
     button.focus({ preventScroll: true })
@@ -428,6 +477,19 @@ function formatDate(date: string) {
         </div>
       </div>
 
+      <div v-if="orderMessage || (canManageOrder && orderError) || importableOrder.length" class="mt-2 flex flex-wrap items-center gap-2 text-sm text-[var(--reader-muted)]">
+        <p v-if="orderMessage || (canManageOrder && orderError)" role="status">
+          {{ orderMessage || '无法读取服务器上的系列顺序。' }}
+        </p>
+        <NuxtLink v-if="orderLoginRequired" :to="{ path: '/admin/login', query: { returnTo: '/' } }" class="underline">重新登录</NuxtLink>
+        <button v-if="canManageOrder && orderError" type="button" class="underline" :disabled="loadingOrder" @click="retrySeriesOrder">
+          重新读取
+        </button>
+        <button v-if="importableOrder.length" type="button" class="underline" :disabled="savingOrder || loadingOrder" @click="importSeriesOrder">
+          将此浏览器的旧排序保存到全站
+        </button>
+      </div>
+
       <div v-if="seriesOptions.length || allTags.length" class="mt-2.5 flex items-start justify-end gap-2 border-y border-[var(--reader-line)] py-2 sm:gap-4">
         <ArchiveFilters
           v-if="seriesOptions.length"
@@ -512,19 +574,19 @@ function formatDate(date: string) {
             </button>
             <div
               class="archive-section-meta grid shrink-0 items-center"
-              :class="index < movableSeries.length && movableSeries.length > 1 && 'can-reorder'"
+              :class="canReorder && index < movableSeries.length && 'can-reorder'"
             >
               <span aria-hidden="true" class="archive-section-count whitespace-nowrap text-xs tabular-nums text-[var(--reader-muted)]">
                 {{ section.rows.length }} 篇
               </span>
-              <div v-if="index < movableSeries.length && movableSeries.length > 1" class="archive-section-actions flex items-center gap-0.5 rounded-md border border-[var(--reader-line)] bg-[var(--reader-surface)] px-0.5">
+              <div v-if="canReorder && index < movableSeries.length" class="archive-section-actions flex items-center gap-0.5 rounded-md border border-[var(--reader-line)] bg-[var(--reader-surface)] px-0.5">
                 <button
                   v-for="{ offset, label } in seriesMoves"
                   :key="offset"
                   type="button"
                   class="archive-series-move grid size-6 place-items-center rounded text-[var(--reader-muted)] transition-colors"
                   :aria-label="`${label} ${section.title}`"
-                  :aria-disabled="!movableSeries[index + offset]"
+                  :aria-disabled="savingOrder || loadingOrder || !movableSeries[index + offset]"
                   :title="label"
                   @click="moveSeries(index, offset, $event)"
                 >

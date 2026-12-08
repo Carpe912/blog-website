@@ -16,6 +16,11 @@ export interface PostAssociationOption {
   published: boolean
 }
 
+export interface ArchiveSeriesOrder {
+  keys: string[]
+  revision: number
+}
+
 function adminHeaders(token?: string | null): Record<string, string> {
   return token ? { Authorization: `Bearer ${token}` } : {}
 }
@@ -72,6 +77,19 @@ export const usePostsApi = (token?: () => string | null | undefined) => ({
     }),
   remove: (id: number) => apiFetch<void>(`/posts/${id}`, { method: 'DELETE' }),
 })
+
+export function useArchiveSeriesOrderApi(token: () => string | null | undefined) {
+  const baseURL = getBaseUrl()
+  const path = '/posts/archive-series-order'
+  return {
+    get: () => apiFetch<ArchiveSeriesOrder>(path, {}, baseURL),
+    save: (order: ArchiveSeriesOrder) => apiFetch<ArchiveSeriesOrder>(path, {
+      method: 'PUT',
+      body: JSON.stringify(order),
+      headers: adminHeaders(token()),
+    }, baseURL),
+  }
+}
 
 // ---- Tags ----
 export const useTagsApi = () => ({

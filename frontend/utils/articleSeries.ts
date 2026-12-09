@@ -84,6 +84,12 @@ function topicKey(series: string | null, topic: string) {
   return `topic:${JSON.stringify([series, topic])}`
 }
 
+export function articleMemberships(post: ArchivePost, legacy?: ArticleCatalog): ArticleCatalog[] {
+  if (post.memberships) return post.memberships
+  if (post.series !== undefined || post.topic !== undefined) return normalizeMemberships([post])
+  return normalizeMemberships([legacy ?? inferLegacyCatalog(post.slug, readCatalogHeader(post.content ?? ''))])
+}
+
 export function indexArticleGroups(posts: ArchivePost[]) {
   const groups = new Map<string | null, Chapter[]>()
   const groupKeysBySlug = new Map<string, Set<string>>()
@@ -91,9 +97,7 @@ export function indexArticleGroups(posts: ArchivePost[]) {
     const header = readCatalogHeader(post.content ?? '')
     const legacy = inferLegacyCatalog(post.slug, header)
     // 只有缺少归属字段的旧版响应才从正文推断归属。
-    const memberships = post.memberships ?? normalizeMemberships([
-      post.series === undefined && post.topic === undefined ? legacy : post,
-    ])
+    const memberships = articleMemberships(post, legacy)
     const keys = new Set<string>()
     groupKeysBySlug.set(post.slug, keys)
     for (const { series, topic } of memberships) {

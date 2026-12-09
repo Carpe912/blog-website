@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { DEFAULT_TOC_WIDTH } from '~/composables/useToc'
+import { articleMemberships } from '~/utils/articleSeries'
 import { newConceptLessonAudio } from '~/utils/newConceptEnglish'
 
 definePageMeta({ layout: 'default' })
@@ -52,6 +53,7 @@ const formattedDate = computed(() => {
 })
 
 const readingTime = computed(() => post.value?.readingTime ?? 1)
+const memberships = computed(() => post.value ? articleMemberships(post.value) : [])
 const lessonAudio = computed(() => config.public.newConceptAudioAvailable && post.value
   ? newConceptLessonAudio(post.value)
   : undefined)
@@ -111,6 +113,22 @@ function relatedDate(date: string) {
           <time :datetime="post.publishedAt || post.createdAt">{{ formattedDate }}</time>
           <span aria-hidden="true">·</span>
           <span>{{ readingTime }} 分钟阅读</span>
+        </div>
+        <div v-if="memberships.length" role="group" aria-label="文章归属" class="mt-3 space-y-2 text-[13px] leading-relaxed">
+          <dl
+            v-for="{ series, topic } in memberships"
+            :key="JSON.stringify([series, topic])"
+            class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5"
+          >
+            <template v-if="series">
+              <dt class="text-[var(--reader-muted)]">所属系列</dt>
+              <dd class="break-words font-medium">{{ series }}</dd>
+            </template>
+            <template v-if="topic">
+              <dt class="text-[var(--reader-muted)]">所属主题</dt>
+              <dd class="break-words font-medium">{{ topic }}</dd>
+            </template>
+          </dl>
         </div>
         <ul
           v-if="post.tags?.length"

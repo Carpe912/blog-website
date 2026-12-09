@@ -124,7 +124,6 @@ watch(searchSentinel, (element, _, onCleanup) => {
   onCleanup(() => observer.disconnect())
 }, { flush: 'post' })
 
-onMounted(queueSearch)
 onUnmounted(() => {
   if (searchTimer) clearTimeout(searchTimer)
   searchRequest += 1
@@ -132,6 +131,7 @@ onUnmounted(() => {
 
 const UNSECTIONED_KEY = 'unsectioned'
 const INDEPENDENT_LABEL = '独立文章'
+const FILTERS_STORAGE_KEY = 'blog-archive-filters'
 const activeSeries = useState<string[]>('blog-archive-series', () => [])
 const activeTags = useState<string[]>('blog-tags', () => [])
 const tagFiltersOpen = ref(false)
@@ -183,6 +183,36 @@ const allTags = computed(() => {
     // 按使用次数倒序；同频时按字符串码点排序。
     // 不能用 localeCompare：Node 与浏览器的中文排序规则不同，会导致 SSR 与客户端渲染顺序不一致
     .sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0))
+})
+
+function availableSelections(values: unknown, options: { value: string }[]) {
+  if (!Array.isArray(values)) return []
+  const available = new Set(options.map(({ value }) => value))
+  return [...new Set(values.filter((value): value is string => typeof value === 'string' && available.has(value)))]
+}
+
+onMounted(() => {
+  // 首次渲染与服务端保持一致，挂载后再读取浏览器里的筛选偏好。
+  try {
+    const stored = localStorage.getItem(FILTERS_STORAGE_KEY)
+    if (stored && postsData.value) {
+      const saved = JSON.parse(stored)
+      activeSeries.value = availableSelections(saved?.series, seriesOptions.value)
+      activeTags.value = availableSelections(saved?.tags, allTags.value)
+    }
+  } catch {
+    // 本地存储不可用或旧值损坏时，仍可在当前页面筛选。
+  }
+
+  watch([activeSeries, activeTags], ([series, tags]) => {
+    try {
+      localStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify({ series, tags }))
+    } catch {
+      // 浏览器禁用本地存储时保留当前筛选。
+    }
+  })
+
+  queueSearch()
 })
 
 const selectedFilters = computed(() => [
@@ -241,10 +271,12 @@ function archiveRow(post: ArchivePost): ArchiveRow {
   }
 }
 
-watch(seriesOptions, (options) => {
-  const available = new Set(options.map(({ value }) => value))
-  const current = activeSeries.value.filter(key => available.has(key))
-  if (current.length !== activeSeries.value.length) activeSeries.value = current
+watch([seriesOptions, allTags], ([series, tags]) => {
+  if (!postsData.value) return
+  const currentSeries = availableSelections(activeSeries.value, series)
+  const currentTags = availableSelections(activeTags.value, tags)
+  if (currentSeries.length !== activeSeries.value.length) activeSeries.value = currentSeries
+  if (currentTags.length !== activeTags.value.length) activeTags.value = currentTags
 }, { immediate: true })
 
 const sections = computed<ArchiveSection[]>(() => {

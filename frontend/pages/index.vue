@@ -8,6 +8,7 @@ const postsApi = usePostsApi()
 const adminToken = useCookie<string | null>('admin_token')
 const archiveOrderApi = useArchiveSeriesOrderApi(() => adminToken.value)
 const legacyOrder = useCookie<string[]>('blog-section-order', { readonly: true })
+const editingSeries = ref('')
 const savingOrder = ref(false)
 const orderLoginRequired = ref(false)
 const orderMessage = ref('')
@@ -44,7 +45,7 @@ const postsRequest = useAsyncData('listed-posts', () =>
   },
 )
 const orderRequest = useAsyncData('archive-series-order', archiveOrderApi.get)
-const [{ data: postsData, error }, {
+const [{ data: postsData, error, refresh: refreshPosts }, {
   data: sectionOrder, error: orderError, pending: loadingOrder, refresh: refreshOrder,
 }] = await Promise.all([postsRequest, orderRequest])
 
@@ -57,7 +58,13 @@ const allPosts = computed<ArchivePost[]>(() => {
   )
 })
 
-const articleGroups = computed(() => indexArticleGroups(allPosts.value))
+const articleGroups = computed(() => indexArticleGroups(allPosts.value, postsData.value?.seriesPostOrders))
+
+async function onPostOrderSaved() {
+  editingSeries.value = ''
+  await refreshPosts()
+  orderMessage.value = error.value ? '文章顺序已保存，请刷新页面查看。' : '文章顺序已保存'
+}
 
 const searchQuery = useState('blog-search', () => '')
 const query = computed(() => searchQuery.value.trim())
@@ -604,6 +611,13 @@ function formatDate(date: string) {
                 {{ section.title }}
               </span>
             </button>
+            <button
+              v-if="canManageOrder && section.key !== UNSECTIONED_KEY"
+              type="button"
+              class="shrink-0 rounded border border-[var(--reader-line)] px-2 py-1 text-xs text-[var(--reader-muted)] hover:text-[var(--reader-accent)]"
+              :aria-label="`调整「${section.title}」的文章顺序`"
+              @click="editingSeries = section.title"
+            >文章排序</button>
             <div
               class="archive-section-meta grid shrink-0 items-center"
               :class="canReorder && index < movableSeries.length && 'can-reorder'"
@@ -719,6 +733,12 @@ function formatDate(date: string) {
       </p>
       <div v-if="query && hasMoreSearchResults && !searching" ref="searchSentinel" class="h-px" aria-hidden="true" />
     </section>
+    <SeriesPostOrderDialog
+      v-if="editingSeries"
+      :series="editingSeries"
+      @close="editingSeries = ''"
+      @saved="onPostOrderSaved"
+    />
     <ArticleGroupDialog
       v-if="openCatalog"
       :group="openCatalog.group"

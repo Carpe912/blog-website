@@ -734,3 +734,15 @@ npm run dev
 ### 本地后台管理
 
 访问 `http://localhost:8080/admin`，使用服务器 `.env` 中配置的 `ADMIN_PASSWORD` 登录。
+
+## 系列内文章排序
+
+后端启动时自动创建 `SeriesPostOrder` 表。未保存顺序的系列沿用原目录，无需回填。管理员登录后可在首页系列标题旁点击“文章排序”。排序范围为该系列全部已发布且已收录的文章。保存后，新增文章接在末尾。
+
+MCP 服务与后端进程需配置相同的服务端环境变量 `BLOG_ORDER_TOKEN`，仅授权写入系列内文章顺序。客户端沿用原有访问方式。未配置全局 `MCP_TOKEN` 时，所有能访问 MCP 的客户端均可调整系列内文章顺序。更新服务端环境变量后重启相应进程，并让客户端刷新工具列表。管理员网页仍使用现有登录会话。
+
+1. 调用 `get_series_post_order`，传入 `{"series":"系列全名"}`，获取文章列表、完整的 `postIds` 和当前 `revision`。
+2. 调用 `update_series_post_order`，例如 `{"series":"系列全名","postIds":[3,1,2],"revision":0}`。按目标顺序提交上一步返回的全部文章 ID，每个 ID 只能出现一次。
+3. 保存成功后返回新版本号。收到 409 时重新读取并核对变更后再排序。
+
+对应 HTTP 接口为 `GET /api/posts/series-post-order?series=系列全名` 和 `PUT /api/posts/series-post-order`。

@@ -1,3 +1,4 @@
+import { SeriesPostOrderQuery, UpdateSeriesPostOrderDto } from './dto/series-post-order.dto';
 import {
   Controller,
   Get,
@@ -75,6 +76,20 @@ export class PostsController {
   @Header('Cache-Control', 'private, no-store')
   associationOptions() {
     return this.postsService.findAssociationOptions();
+  }
+
+  @Get('series-post-order')
+  @Header('Cache-Control', 'no-store')
+  seriesPostOrder(@Query() { series }: SeriesPostOrderQuery) {
+    return this.postsService.getSeriesPostOrder(series);
+  }
+
+  @Put('series-post-order')
+  updateSeriesPostOrder(@Req() request: Request, @Body() dto: UpdateSeriesPostOrderDto) {
+    // MCP 专用凭据只对这个排序接口生效。
+    const token = process.env.BLOG_ORDER_TOKEN?.trim();
+    if (!token || request.headers.authorization !== `Bearer ${token}`) requireAdminSession(request);
+    return this.postsService.updateSeriesPostOrder(dto);
   }
 
   @Get('archive-series-order')

@@ -9,6 +9,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 const PORT = Number(process.env.MCP_PORT || 3010);
 const API_BASE = process.env.BLOG_API_BASE || "http://127.0.0.1:3001/api";
 const TOKEN = (process.env.MCP_TOKEN || "").trim();
+const ORDER_TOKEN = (process.env.BLOG_ORDER_TOKEN || "").trim();
 const MAX_CONTENT_CHARS = 40000;
 
 // 调用博客后端接口，统一解包 { success, data }
@@ -49,11 +50,11 @@ async function apiDelete(path) {
   return null;
 }
 
-async function apiSend(method, path, body) {
+async function apiSend(method, path, body, headers = {}) {
   const url = new URL(API_BASE + path);
   const res = await fetch(url, {
     method,
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: { "content-type": "application/json", accept: "application/json", ...headers },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(60000),
   });
@@ -161,7 +162,32 @@ const membershipArray = {
   },
 };
 
+const seriesName = { type: "string", minLength: 1, maxLength: 160, description: "系列全名" };
 const TOOLS = [
+  {
+    name: "get_series_post_order",
+    title: "读取系列内文章顺序",
+    description: "按首页目录顺序返回指定系列全部公开收录文章的 id、标题、专题、完整 postIds 和版本 revision。",
+    inputSchema: {
+      type: "object", properties: { series: seriesName }, required: ["series"], additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "update_series_post_order",
+    title: "调整系列内文章顺序",
+    description: "先用 get_series_post_order 读取当前顺序，将完整 postIds 重新排列后连同原 revision 提交。仅调整该系列内部顺序，不修改文章正文、归属或其他系列。冲突时重新读取。",
+    inputSchema: {
+      type: "object",
+      properties: {
+        series: seriesName,
+        postIds: { type: "array", minItems: 1, uniqueItems: true, items: { type: "integer", minimum: 1 } },
+        revision: { type: "integer", minimum: 0 },
+      },
+      required: ["series", "postIds", "revision"],
+      additionalProperties: false,
+    },
+  },
   {
     name: "list_posts",
     title: "列出博客文章",
@@ -311,6 +337,25 @@ function createServer() {
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const { name, arguments: args = {} } = req.params;
     try {
+      if (name === "get_series_post_order" || name === "update_series_post_order") {
+        const series = typeof args.series === "string" ? args.series.trim() : "";
+        if (!series) throw new Error("请提供系列全名 series");
+        const path = "/posts/series-post-order";
+        let result;
+        if (name === "get_series_post_order") {
+          result = await apiGet(path, { series });
+        } else {
+          if (!ORDER_TOKEN) throw new Error("服务端未配置 BLOG_ORDER_TOKEN");
+          const { postIds, revision } = args;
+          if (!Array.isArray(postIds) || !postIds.length || !postIds.every(id => Number.isSafeInteger(id) && id > 0)
+              || new Set(postIds).size !== postIds.length || !Number.isSafeInteger(revision) || revision < 0) {
+            throw new Error("请提交完整、不重复的文章 ID 数组 postIds 和当前 revision");
+          }
+          result = await apiSend("PUT", path, { series, postIds, revision }, { authorization: `Bearer ${ORDER_TOKEN}` });
+        }
+        return { content: [{ type: "text", text: JSON.stringify(result) }] };
+      }
+
       if (name === "list_posts") {
         const data = await apiGet("/posts", { published: "true", limit: args.limit ?? 10, page: args.page ?? 1 });
         const posts = Array.isArray(data) ? data : data?.data || [];

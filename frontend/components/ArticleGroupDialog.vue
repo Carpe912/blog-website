@@ -50,7 +50,7 @@ function closeOnBackdrop(event: MouseEvent) {
       </button>
     </header>
     <div ref="catalog" class="min-h-0 overflow-y-auto overscroll-contain px-4 pb-3 sm:px-5" :aria-label="`${groupLabel}文章目录`" role="region">
-      <section v-for="section in group.sections" :key="section.topic" class="mt-3">
+      <section v-for="section in group.sections" :key="section.chapters[0].post.id" class="mt-3">
         <h3 v-if="section.topic" class="mb-1 text-xs font-semibold tracking-wide text-[var(--reader-muted)]">{{ section.topic }}</h3>
         <ul class="divide-y divide-[var(--reader-line)]">
           <li v-for="chapter in section.chapters" :key="chapter.post.id">

@@ -1,4 +1,4 @@
-import type { ArchivePost } from '~/utils/articleSeries'
+import type { ArchivePost, SeriesPostOrder } from '~/utils/articleSeries'
 import type { AnnotationAnchor, ArticleAnnotation } from '~/utils/annotationAnchors'
 
 export interface AssociatedPost {
@@ -92,6 +92,19 @@ export const usePostsApi = (token?: () => string | null | undefined) => ({
     }),
   remove: (id: number) => apiFetch<void>(`/posts/${id}`, { method: 'DELETE' }),
 })
+
+export function useSeriesPostOrderApi(token: () => string | null | undefined) {
+  const baseURL = getBaseUrl()
+  const path = '/posts/series-post-order'
+  return {
+    get: (series: string) => apiFetch<SeriesPostOrder & {
+      articles: { id: number; title: string; topic: string }[]
+    }>(path + '?' + new URLSearchParams({ series }), {}, baseURL),
+    save: (order: SeriesPostOrder) => apiFetch<SeriesPostOrder>(path, {
+      method: 'PUT', body: JSON.stringify(order), headers: adminHeaders(token()),
+    }, baseURL),
+  }
+}
 
 export function useArchiveSeriesOrderApi(token: () => string | null | undefined) {
   const baseURL = getBaseUrl()

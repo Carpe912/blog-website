@@ -10,8 +10,10 @@ import { CreatePostDto } from './dto/create-post.dto';
 import { UpdatePostDto } from './dto/update-post.dto';
 import { QueryPostDto } from './dto/query-post.dto';
 import { UpdateArchiveSeriesOrderDto } from './dto/update-archive-series-order.dto';
+import { indexArticleGroups, seriesKey, type ArchivePost } from './article-groups';
+import { UpdateSeriesPostOrderDto } from './dto/series-post-order.dto';
 import { TAG_RULES } from './tag-vocabulary';
-import { inferLegacyCatalog, normalizeMemberships, readCatalogHeader, type ArticleCatalog } from './article-catalog';
+import { HARNESS, inferLegacyCatalog, normalizeMemberships, readCatalogHeader, type ArticleCatalog } from './article-catalog';
 import { ChapterSearchService, normalizeSearchText } from './chapter-search.service';
 
 function catalogFields(memberships: ArticleCatalog[]) {
@@ -248,6 +250,49 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     if (this.chapterRefresh) clearTimeout(this.chapterRefresh);
   }
 
+  private async seriesPosts(db: Prisma.TransactionClient, series: string) {
+    const items = await db.post.findMany({
+      where: { published: true, listed: true, OR: [
+        { memberships: { array_contains: [{ series }] } },
+        { memberships: { equals: [] } }, // 旧文章需从正文推断归属
+      ] },
+      select: { id: true, title: true, slug: true, createdAt: true, memberships: true, content: true },
+    });
+    return items.map(item => this.formatPost(item, false) as ArchivePost)
+      .filter(post => post.memberships.some(entry => entry.series === series));
+  }
+
+  async getSeriesPostOrder(series: string) {
+    const [posts, saved] = await Promise.all([
+      this.seriesPosts(this.prisma, series),
+      this.prisma.seriesPostOrder.findUnique({ where: { series } }),
+    ]);
+    const group = indexArticleGroups(posts, saved ? [saved] : []).byKey.get(seriesKey(series));
+    if (!group) throw new NotFoundException('该系列没有公开收录的文章');
+    const articles = group.sections.flatMap(section => section.chapters.map(({ post }) => ({
+      id: post.id, title: post.title, topic: section.topic,
+    })));
+    return { series, revision: saved?.revision ?? 0, postIds: articles.map(post => post.id), articles };
+  }
+
+  async updateSeriesPostOrder({ series, postIds, revision }: UpdateSeriesPostOrderDto) {
+    return this.prisma.$transaction(async tx => {
+      const posts = await this.seriesPosts(tx, series);
+      const ids = new Set(posts.map(post => post.id));
+      if (!ids.size || ids.size !== postIds.length || postIds.some(id => !ids.has(id))) {
+        throw new ConflictException('请重新读取系列，提交所有公开收录文章的完整顺序');
+      }
+      if (revision === 0) {
+        await tx.seriesPostOrder.createMany({ data: [{ series }], skipDuplicates: true });
+      }
+      const result = await tx.seriesPostOrder.updateMany({
+        where: { series, revision }, data: { postIds, revision: { increment: 1 } },
+      });
+      if (!result.count) throw new ConflictException('文章顺序已更新，请重新读取后重试');
+      return { series, postIds, revision: revision + 1 };
+    });
+  }
+
   getArchiveSeriesOrder() {
     return this.prisma.archiveSeriesOrder.findUniqueOrThrow({
       where: { id: ARCHIVE_SERIES_ORDER_ID },
@@ -296,8 +341,26 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
       }),
     ]);
 
+    const data = items.map(item => this.formatPost(item, false));
+    if (published && listed) {
+      const groups = new Map<string, Set<number>>();
+      for (const post of data) {
+        for (const { series } of post.memberships) {
+          if (!series) continue;
+          if (!groups.has(series)) groups.set(series, new Set());
+          groups.get(series).add(post.id);
+        }
+      }
+      const orders = await this.prisma.seriesPostOrder.findMany({
+        where: { series: { in: [...groups.keys()] } },
+      });
+      const seriesPostOrders = orders.map(order => ({
+        ...order, postIds: order.postIds.filter(id => groups.get(order.series).has(id)),
+      }));
+      return { data, seriesPostOrders, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
+    }
     return {
-      data: items.map((item) => this.formatPost(item, false)),
+      data,
       meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
     };
   }
@@ -1182,6 +1245,11 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     const memberships = Array.isArray(post.memberships) && post.memberships.length
       ? post.memberships
       : normalizeMemberships([inferLegacyCatalog(post.slug, readCatalogHeader(content ?? ''))]);
-    return { ...rest, memberships, tags, readingTime, associatedCount };
+    // 目录只需要篇号，避免把整篇 HTML 放进列表。
+    const header = memberships.some((entry: ArticleCatalog) => entry.series === HARNESS)
+      ? readCatalogHeader(content ?? '')
+      : undefined;
+    const seriesNumber = header?.series === HARNESS ? header.number : undefined;
+    return { ...rest, memberships, tags, readingTime, associatedCount, seriesNumber };
   }
 }

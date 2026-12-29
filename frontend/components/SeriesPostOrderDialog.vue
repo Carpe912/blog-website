@@ -61,7 +61,7 @@ async function save() {
   >
     <header class="border-b border-[var(--reader-line)] p-4">
       <h2 id="sort-title" class="font-bold">{{ series }} · 文章排序</h2>
-      <p class="mt-1 text-sm text-[var(--reader-muted)]">{{ order ? '全部 ' + order.articles.length + ' 篇公开收录文章' : busy ? '正在加载…' : '' }}</p>
+      <p class="mt-1 text-sm text-[var(--reader-muted)]">{{ order ? '全部 ' + order.articles.length + ' 篇已发布且收录的文章' : busy ? '正在加载…' : '' }}</p>
     </header>
     <ol class="min-h-0 divide-y divide-[var(--reader-line)] overflow-y-auto overscroll-contain px-4">
       <li v-for="(post, i) in order?.articles" :key="post.id" class="flex items-center gap-2 py-2">

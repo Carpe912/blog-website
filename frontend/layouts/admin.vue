@@ -14,6 +14,11 @@ const navItems = [
     icon: 'M5 4h14a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5a1 1 0 011-1zM8 9h8M8 13h8M8 17h5',
   },
   {
+    to: '/admin/order',
+    label: '系列与文章排序',
+    icon: 'M7 20V4m-5 5 5-5 5 5m5-5v16m-5-5 5 5 5-5',
+  },
+  {
     to: '/admin/series',
     label: '系列权限',
     icon: 'M6 10h12a2 2 0 012 2v8H4v-8a2 2 0 012-2zm2 0V7a4 4 0 018 0v3m-4 4v2',

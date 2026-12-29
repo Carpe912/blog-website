@@ -105,6 +105,11 @@ async function handleLogin() {
     adminToken.value = token
     clearNuxtData()
     const returnTo = route.query.returnTo
+    if (returnTo === '/admin/order') {
+      await nextTick()
+      window.location.replace('/admin/order')
+      return
+    }
     const validReturn = typeof returnTo === 'string' && (returnTo === '/' || /^\/blog\/[^\\?#]+$/.test(returnTo))
     await router.push(validReturn ? returnTo : '/admin')
   } catch (cause) {

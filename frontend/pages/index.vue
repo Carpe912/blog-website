@@ -40,8 +40,7 @@ useSeoMeta({
 const postsRequest = useAsyncData('listed-posts', () =>
   postsApi.list({ published: 'true', listed: 'true', limit: 1000 }),
   {
-    // 从详情页返回首页时复用已加载的列表，避免每次都重新拉全量数据
-    getCachedData: key => useNuxtApp().payload.data[key] ?? useNuxtApp().static.data[key],
+    getCachedData: (key, app) => app.isHydrating ? app.payload.data[key] : undefined,
   },
 )
 const orderRequest = useAsyncData('archive-series-order', archiveOrderApi.get)
@@ -389,6 +388,18 @@ async function moveSeries(index: number, offset: -1 | 1, event: MouseEvent) {
   button.scrollIntoView({ block: 'nearest', behavior: 'instant' })
 }
 
+const searchField = ref<HTMLInputElement | null>(null)
+
+function focusSearch(event: KeyboardEvent) {
+  if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return
+  if (document.querySelector('dialog[open]') || (event.target as HTMLElement)?.closest('input, textarea, [contenteditable]')) return
+  event.preventDefault()
+  searchField.value?.focus()
+}
+
+onMounted(() => window.addEventListener('keydown', focusSearch))
+onUnmounted(() => window.removeEventListener('keydown', focusSearch))
+
 const displayedSections = computed<ArchiveSection[]>(() => {
   if (!query.value) return sections.value
   const rows = searchResults.value.map(archiveRow)
@@ -421,7 +432,13 @@ function toggleAllSections() {
     : new Set(sections.value.map(section => section.key))
 }
 
+function revealResults() {
+  const toolbar = document.querySelector('.toolbar')
+  if (toolbar && toolbar.getBoundingClientRect().top < 0) toolbar.scrollIntoView({ behavior: 'instant' })
+}
+
 function toggleSeries(key: string) {
+  revealResults()
   if (selectedSeries.value.has(key)) {
     activeSeries.value = activeSeries.value.filter(value => value !== key)
     return
@@ -431,6 +448,7 @@ function toggleSeries(key: string) {
 }
 
 function toggleTag(name: string) {
+  revealResults()
   activeTags.value = activeTags.value.includes(name)
     ? activeTags.value.filter((n) => n !== name)
     : [...activeTags.value, name]
@@ -447,7 +465,7 @@ const statusText = computed(() => {
     return `${searchTotal.value} 篇匹配`
   }
   if (scopedPosts.value) return `${filteredPosts.value.length} 篇`
-  return `${allPosts.value.length} 篇文章`
+  return `${allPosts.value.length} 篇`
 })
 
 function formatDate(date: string) {
@@ -460,43 +478,80 @@ function formatDate(date: string) {
 </script>
 
 <template>
-  <div class="archive-wide pb-20 pt-5 sm:pt-8">
-    <h1 class="sr-only">文章</h1>
+  <div class="archive-wide pb-20">
+    <header class="masthead">
+      <h1 class="reader-display flex items-center gap-3 text-3xl font-bold tracking-widest sm:text-4xl">
+        <img src="/favicon.svg" alt="" class="size-8 sm:size-10">
+        {{ config.public.siteName }}
+      </h1>
+      <p class="my-3 text-sm tracking-wide text-[var(--reader-muted)]">
+        <template v-if="!error">{{ allPosts.length }} 篇文章　·　{{ allSeriesKeys.length }} 个系列</template>
+        <template v-else>{{ config.public.siteDescription }}</template>
+      </p>
+      <label class="archive-search flex items-center gap-2 rounded-lg border border-[var(--reader-line)] px-3 text-[var(--reader-muted)]">
+        <svg aria-hidden="true" class="size-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+        </svg>
+        <input
+          ref="searchField"
+          v-model="searchQuery"
+          type="search"
+          aria-label="搜索文章"
+          placeholder="搜索文章、章节或技术问题"
+          class="min-h-10 min-w-0 flex-1 rounded-sm bg-transparent text-base text-[var(--reader-ink)] placeholder:text-[var(--reader-muted)]"
+        />
+        <kbd v-if="!query" aria-hidden="true" class="hidden rounded border border-[var(--reader-line)] px-1.5 text-xs sm:block">/</kbd>
+      </label>
+    </header>
 
-    <section aria-label="文章">
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <label class="archive-search flex w-full shrink-0 items-center gap-2 rounded-md border border-[var(--reader-line)] bg-[var(--reader-surface)] px-3.5 text-[var(--reader-muted)] sm:w-72 lg:w-80 lg:focus-within:w-[40rem]">
-          <svg aria-hidden="true" class="size-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-            <path d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
-          </svg>
-          <input
-            v-model="searchQuery"
-            type="search"
-            aria-label="搜索文章"
-            placeholder="搜索关键词或技术问题"
-            class="min-h-10 min-w-0 flex-1 rounded-sm bg-transparent text-base text-[var(--reader-ink)] placeholder:text-[var(--reader-muted)]"
-          />
-        </label>
-        <div class="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
-          <span role="status" class="mr-auto whitespace-nowrap text-sm tabular-nums text-[var(--reader-muted)]">
-            {{ error && !query ? '文章' : statusText }}
-          </span>
+    <div class="archive-layout">
+      <ArchiveDirectory
+        v-if="seriesOptions.length"
+        :options="seriesOptions"
+        :selected="activeSeries"
+        :total="allPosts.length"
+        @toggle="toggleSeries"
+        @clear="revealResults(); activeSeries = []"
+      />
+      <section aria-label="文章" class="min-w-0 lg:col-start-2">
+        <div class="toolbar flex flex-wrap items-center gap-2">
+          <h2 class="mr-auto flex items-baseline gap-2 font-semibold">
+            {{ query ? '搜索结果' : '文章目录' }}
+            <span role="status" class="text-xs font-normal tabular-nums text-[var(--reader-muted)]">
+              {{ error && !query ? '' : statusText }}
+            </span>
+          </h2>
+          <button
+            v-if="allTags.length"
+            type="button"
+            aria-label="标签筛选"
+            :aria-expanded="tagFiltersOpen"
+            aria-controls="archive-tag-filters"
+            class="flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-[var(--reader-line)] px-2.5 text-sm transition-colors hover:text-[var(--reader-ink)]"
+            :class="tagFiltersOpen || activeTags.length ? 'bg-[var(--reader-surface)] text-[var(--reader-ink)]' : 'text-[var(--reader-muted)]'"
+            @click="tagFiltersOpen = !tagFiltersOpen"
+          >
+            标签
+            <svg aria-hidden="true" class="size-3.5" :class="tagFiltersOpen && 'rotate-180'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="m4 6 4 4 4-4" />
+            </svg>
+          </button>
           <button
             v-if="!query && sections.length > 1"
             type="button"
-            class="flex min-h-[2.625rem] shrink-0 items-center rounded-md border border-[var(--reader-line)] px-2.5 text-sm text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-ink)]"
+            class="flex min-h-8 shrink-0 items-center rounded-md border border-[var(--reader-line)] px-2.5 text-sm text-[var(--reader-muted)] transition-colors hover:text-[var(--reader-ink)]"
             :title="allCollapsed ? '展开所有分组' : '折叠所有分组'"
             @click="toggleAllSections"
           >
             {{ allCollapsed ? '全部展开' : '全部折叠' }}
           </button>
-          <fieldset class="flex shrink-0 self-start gap-0.5 rounded-md border border-[var(--reader-line)] p-0.5">
+          <fieldset class="flex shrink-0 gap-0.5 rounded-md border border-[var(--reader-line)] p-0.5">
             <legend class="sr-only">显示方式</legend>
             <button
               v-for="option in viewOptions"
               :key="option.value"
               type="button"
-              class="view-toggle grid size-9 place-items-center rounded transition-colors"
+              class="view-toggle grid size-7 place-items-center rounded transition-colors"
               :aria-pressed="view === option.value"
               :title="option.label"
               @click="view = option.value"
@@ -514,225 +569,194 @@ function formatDate(date: string) {
             </button>
           </fieldset>
         </div>
-      </div>
 
-      <div v-if="orderMessage || (canManageOrder && orderError) || importableOrder.length" class="mt-2 flex flex-wrap items-center gap-2 text-sm text-[var(--reader-muted)]">
-        <p v-if="orderMessage || (canManageOrder && orderError)" role="status">
-          {{ orderMessage || '无法读取服务器上的系列顺序。' }}
-        </p>
-        <NuxtLink v-if="orderLoginRequired" :to="{ path: '/admin/login', query: { returnTo: '/' } }" class="underline">重新登录</NuxtLink>
-        <button v-if="canManageOrder && orderError" type="button" class="underline" :disabled="loadingOrder" @click="retrySeriesOrder">
-          重新读取
-        </button>
-        <button v-if="importableOrder.length" type="button" class="underline" :disabled="savingOrder || loadingOrder" @click="importSeriesOrder">
-          将此浏览器的旧排序保存到全站
-        </button>
-      </div>
+        <div v-if="orderMessage || (canManageOrder && orderError) || importableOrder.length" class="mt-2 flex flex-wrap items-center gap-2 text-sm text-[var(--reader-muted)]">
+          <p v-if="orderMessage || (canManageOrder && orderError)" role="status">
+            {{ orderMessage || '无法读取服务器上的系列顺序。' }}
+          </p>
+          <NuxtLink v-if="orderLoginRequired" :to="{ path: '/admin/login', query: { returnTo: '/' } }" class="underline">重新登录</NuxtLink>
+          <button v-if="canManageOrder && orderError" type="button" class="underline" :disabled="loadingOrder" @click="retrySeriesOrder">
+            重新读取
+          </button>
+          <button v-if="importableOrder.length" type="button" class="underline" :disabled="savingOrder || loadingOrder" @click="importSeriesOrder">
+            将此浏览器的旧排序保存到全站
+          </button>
+        </div>
 
-      <div v-if="seriesOptions.length || allTags.length" class="mt-2.5 flex items-start justify-end gap-2 border-y border-[var(--reader-line)] py-2 sm:gap-4">
-        <ArchiveFilters
-          v-if="seriesOptions.length"
-          class="min-w-0 flex-1 py-1"
-          label="系列筛选"
-          all-label="全部系列"
-          :options="seriesOptions"
-          :selected="activeSeries"
-          @toggle="toggleSeries"
-          @clear="activeSeries = []"
-        />
-        <button
-          v-if="allTags.length"
-          type="button"
-          aria-label="标签筛选"
-          :aria-expanded="tagFiltersOpen"
-          aria-controls="archive-tag-filters"
-          class="flex min-h-8 shrink-0 items-center gap-1 rounded-md border border-[var(--reader-line)] px-2.5 text-sm transition-colors hover:text-[var(--reader-ink)]"
-          :class="tagFiltersOpen || activeTags.length ? 'bg-[var(--reader-surface)] text-[var(--reader-ink)]' : 'text-[var(--reader-muted)]'"
-          @click="tagFiltersOpen = !tagFiltersOpen"
-        >
-          标签
-          <svg aria-hidden="true" class="size-3.5" :class="tagFiltersOpen && 'rotate-180'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="m4 6 4 4 4-4" />
-          </svg>
-        </button>
-      </div>
+        <div v-if="allTags.length" id="archive-tag-filters" :hidden="!tagFiltersOpen">
+          <ArchiveFilters
+            v-if="tagFiltersOpen"
+            :options="allTags"
+            :selected="activeTags"
+            @toggle="toggleTag"
+            @clear="activeTags = []"
+          />
+        </div>
 
-      <div v-if="allTags.length" id="archive-tag-filters" :hidden="!tagFiltersOpen">
-        <ArchiveFilters
-          v-if="tagFiltersOpen"
-          class="mt-2 max-h-48 overflow-y-auto rounded-md border border-[var(--reader-line)] bg-[var(--reader-surface)] px-3 py-2"
-          label="标签筛选"
-          all-label="全部标签"
-          :compact="false"
-          :options="allTags"
-          :selected="activeTags"
-          @toggle="toggleTag"
-          @clear="activeTags = []"
-        />
-      </div>
+        <div v-if="selectedFilters.length" aria-label="已选筛选" role="group" class="mt-2 flex flex-wrap gap-1.5">
+          <button class="text-sm text-[var(--reader-accent)]" @click="activeSeries = []; activeTags = []">清空筛选</button>
+          <button
+            v-for="filter in selectedFilters"
+            :key="filter.key"
+            type="button"
+            class="tag-text inline-flex max-w-full items-center gap-1 rounded-sm border border-[var(--reader-line)] bg-[var(--reader-surface)] px-2 py-0.5 text-[13px] leading-5 text-[var(--reader-ink)] transition-colors hover:border-[var(--reader-accent)] hover:text-[var(--reader-accent)]"
+            :aria-label="`取消筛选 ${filter.label}`"
+            @click="filter.remove()"
+          >
+            <span class="truncate">{{ filter.label }}</span>
+            <span aria-hidden="true" class="text-sm leading-none opacity-60">×</span>
+          </button>
+        </div>
 
-      <div v-if="selectedFilters.length" aria-label="已选筛选" role="group" class="mt-2 flex flex-wrap gap-1.5">
-        <button
-          v-for="filter in selectedFilters"
-          :key="filter.key"
-          type="button"
-          class="tag-text inline-flex max-w-full items-center gap-1 rounded-sm border border-[var(--reader-line)] bg-[var(--reader-surface)] px-2 py-0.5 text-[13px] leading-5 text-[var(--reader-ink)] transition-colors hover:border-[var(--reader-accent)] hover:text-[var(--reader-accent)]"
-          :aria-label="`取消筛选 ${filter.label}`"
-          @click="filter.remove()"
-        >
-          <span class="truncate">{{ filter.label }}</span>
-          <span aria-hidden="true" class="text-sm leading-none opacity-60">×</span>
-        </button>
-      </div>
-
-      <div v-if="displayedSections.length" class="mt-4 space-y-4">
-        <section v-for="(section, index) in displayedSections" :key="section.key" class="archive-section">
-          <header v-if="!query" class="archive-section-head flex w-fit max-w-full items-center gap-2 pb-1.5">
-            <button
-              type="button"
-              class="group/head flex min-h-6 min-w-0 max-w-full items-start gap-1.5 py-0.5 text-left"
-              :aria-label="`${section.title}，${section.rows.length} 篇`"
-              :aria-expanded="!collapsedSections.has(section.key)"
-              :aria-controls="`section-${section.key}`"
-              @click="toggleSection(section.key)"
-            >
-              <svg
-                aria-hidden="true"
-                class="archive-section-chevron mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--reader-muted)]"
-                :class="collapsedSections.has(section.key) && 'is-collapsed'"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
+        <div v-if="displayedSections.length" class="mt-2 space-y-4">
+          <section v-for="(section, index) in displayedSections" :key="section.key" class="archive-section">
+            <header v-if="!query" class="archive-section-head flex items-center gap-2 py-3 text-[var(--reader-accent)]">
+              <button
+                type="button"
+                class="group/head flex flex-1 min-h-6 min-w-0 max-w-full items-start gap-1.5 py-0.5 text-left"
+                :aria-label="`${section.title}，${section.rows.length} 篇`"
+                :aria-expanded="!collapsedSections.has(section.key)"
+                :aria-controls="`section-${section.key}`"
+                @click="toggleSection(section.key)"
               >
-                <path d="m4 6 4 4 4-4" />
-              </svg>
-              <span class="reader-display min-w-0 break-words text-[15px] font-bold leading-snug transition-colors group-hover/head:text-[var(--reader-accent)]">
-                {{ section.title }}
-              </span>
-            </button>
-            <button
-              v-if="canManageOrder && section.key !== UNSECTIONED_KEY"
-              type="button"
-              class="shrink-0 rounded border border-[var(--reader-line)] px-2 py-1 text-xs text-[var(--reader-muted)] hover:text-[var(--reader-accent)]"
-              :aria-label="`调整「${section.title}」的文章顺序`"
-              @click="editingSeries = section.title"
-            >文章排序</button>
-            <div
-              class="archive-section-meta grid shrink-0 items-center"
-              :class="canReorder && index < movableSeries.length && 'can-reorder'"
-            >
-              <span aria-hidden="true" class="archive-section-count whitespace-nowrap text-xs tabular-nums text-[var(--reader-muted)]">
-                {{ section.rows.length }} 篇
-              </span>
-              <div v-if="canReorder && index < movableSeries.length" class="archive-section-actions flex items-center gap-0.5 rounded-md border border-[var(--reader-line)] bg-[var(--reader-surface)] px-0.5">
-                <button
-                  v-for="{ offset, label } in seriesMoves"
-                  :key="offset"
-                  type="button"
-                  class="archive-series-move grid size-6 place-items-center rounded text-[var(--reader-muted)] transition-colors"
-                  :aria-label="`${label} ${section.title}`"
-                  :aria-disabled="savingOrder || loadingOrder || !movableSeries[index + offset]"
-                  :title="label"
-                  @click="moveSeries(index, offset, $event)"
+                <svg
+                  aria-hidden="true"
+                  class="archive-section-chevron mt-1 h-4 w-4 shrink-0 text-[var(--reader-muted)]"
+                  :class="collapsedSections.has(section.key) && 'is-collapsed'"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
                 >
-                  <svg aria-hidden="true" class="size-3.5" :class="offset === 1 && 'rotate-180'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M8 13V3m-4 4 4-4 4 4" />
-                  </svg>
-                </button>
-              </div>
-            </div>
-          </header>
-
-          <div v-show="!collapsedSections.has(section.key)" :id="`section-${section.key}`">
-            <ul v-if="view === 'card'" class="archive-cards grid gap-4 sm:gap-5">
-              <li
-                v-for="row in section.rows"
-                :key="row.post.id"
-                class="group relative flex min-h-48 min-w-0 flex-col rounded-xl border border-[var(--reader-line)] bg-[var(--reader-surface)] p-5 transition-colors focus-within:border-[var(--reader-accent)] hover:border-[var(--reader-accent)]"
+                  <path d="m4 6 4 4 4-4" />
+                </svg>
+                <span class="reader-display min-w-0 break-words text-lg font-bold leading-snug transition-colors group-hover/head:text-[var(--reader-accent)]">
+                  {{ section.title }}
+                </span>
+              </button>
+              <button
+                v-if="canManageOrder && section.key !== UNSECTIONED_KEY"
+                type="button"
+                class="shrink-0 rounded border border-[var(--reader-line)] px-2 py-1 text-xs text-[var(--reader-muted)] hover:text-[var(--reader-accent)]"
+                :aria-label="`调整「${section.title}」的文章顺序`"
+                @click="editingSeries = section.title"
+              >文章排序</button>
+              <div
+                class="archive-section-meta grid shrink-0 items-center"
+                :class="canReorder && index < movableSeries.length && 'can-reorder'"
               >
-                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-[var(--reader-muted)]">
-                  <time :datetime="row.post.createdAt">{{ formatDate(row.post.createdAt) }}</time>
-                  <span class="ml-auto">{{ row.post.readingTime ?? 1 }} 分钟阅读</span>
-                  <span aria-hidden="true" class="text-base leading-none text-[var(--reader-accent)]">↗</span>
-                </div>
-                <h2 class="reader-display mt-3 text-xl font-bold leading-snug">
-                  <NuxtLink
-                    :to="`/blog/${row.post.slug}`"
-                    class="transition-colors group-hover:text-[var(--reader-accent)] after:absolute after:inset-0 after:rounded-xl after:content-['']"
+                <span aria-hidden="true" class="archive-section-count whitespace-nowrap text-xs tabular-nums text-[var(--reader-muted)]">
+                  {{ section.rows.length }} 篇
+                </span>
+                <div v-if="canReorder && index < movableSeries.length" class="archive-section-actions flex items-center gap-0.5 rounded-md border border-[var(--reader-line)] bg-[var(--reader-surface)] px-0.5">
+                  <button
+                    v-for="{ offset, label } in seriesMoves"
+                    :key="offset"
+                    type="button"
+                    class="archive-series-move grid size-6 place-items-center rounded text-[var(--reader-muted)] transition-colors"
+                    :aria-label="`${label} ${section.title}`"
+                    :aria-disabled="savingOrder || loadingOrder || !movableSeries[index + offset]"
+                    :title="label"
+                    @click="moveSeries(index, offset, $event)"
                   >
-                    <span class="line-clamp-3">{{ row.post.title }}</span>
-                  </NuxtLink>
-                </h2>
-                <PostAssociationButton
-                  v-if="row.post.associatedCount"
-                  :post-id="row.post.id"
-                  :count="row.post.associatedCount"
-                  :title="row.post.title"
-                  class="mt-1 self-start"
-                />
-                <NuxtLink
-                  v-if="row.post.matchedHeading"
-                  :to="{ path: `/blog/${row.post.slug}`, hash: `#${row.post.matchedHeading.id}` }"
-                  class="relative z-10 mt-2 break-words text-sm text-[var(--reader-accent)] hover:underline"
-                >
-                  命中章节 · {{ row.post.matchedHeading.text }}
-                </NuxtLink>
-                <div v-if="row.topic || row.post.tags?.length" class="mt-auto pt-4">
-                  <div v-if="row.topic" role="group" aria-label="文章归属" class="card-placement">
-                    <button
-                      type="button"
-                      aria-haspopup="dialog"
-                      class="relative z-10 flex min-h-6 w-full items-baseline gap-1.5 rounded-sm py-0.5 text-left hover:text-[var(--reader-ink)]"
-                      @click="openArticleCatalog(row.post.slug, row.topic.groupKey)"
-                    >
-                      <span class="card-placement-label">专题</span>
-                      <span class="min-w-0 flex-1 truncate font-medium" :title="row.topic.title">{{ row.topic.title }}</span>
-                      <span class="shrink-0 tabular-nums">{{ row.topic.index }}/{{ row.topic.total }}</span>
-                    </button>
-                  </div>
-                  <div v-if="row.post.tags?.length" role="group" aria-label="文章标签" class="tag-text mt-1.5 flex flex-wrap items-center gap-x-2.5 text-[11px] leading-5 text-[var(--reader-muted)]">
-                    <button
-                      v-for="tag in row.post.tags"
-                      :key="tag.id"
-                      type="button"
-                      class="relative z-10 max-w-full truncate transition-colors hover:text-[var(--reader-accent)]"
-                      :class="activeTags.includes(tag.name) && 'font-medium text-[var(--reader-accent)]'"
-                      :aria-pressed="activeTags.includes(tag.name)"
-                      @click="toggleTag(tag.name)"
-                    >
-                      #{{ tag.name }}
-                    </button>
-                  </div>
+                    <svg aria-hidden="true" class="size-3.5" :class="offset === 1 && 'rotate-180'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M8 13V3m-4 4 4-4 4 4" />
+                    </svg>
+                  </button>
                 </div>
-              </li>
-            </ul>
+              </div>
+            </header>
 
-            <ArchiveArticleList
-              v-else
-              :rows="section.rows"
-              :show-series-number="showSeriesNumber"
-              :active-tags="activeTags"
-              @toggle-tag="toggleTag"
-            />
-          </div>
-        </section>
-      </div>
+            <div v-show="!collapsedSections.has(section.key)" :id="`section-${section.key}`">
+              <ul v-if="view === 'card'" class="archive-cards grid gap-4 sm:gap-5">
+                <li
+                  v-for="row in section.rows"
+                  :key="row.post.id"
+                  class="group relative flex min-h-48 min-w-0 flex-col rounded-xl border border-[var(--reader-line)] bg-[var(--reader-surface)] p-5 transition-colors focus-within:border-[var(--reader-accent)] hover:border-[var(--reader-accent)]"
+                >
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-[var(--reader-muted)]">
+                    <time :datetime="row.post.createdAt">{{ formatDate(row.post.createdAt) }}</time>
+                    <span class="ml-auto">{{ row.post.readingTime ?? 1 }} 分钟阅读</span>
+                    <span aria-hidden="true" class="text-base leading-none text-[var(--reader-accent)]">↗</span>
+                  </div>
+                  <h2 class="reader-display mt-3 text-xl font-bold leading-snug">
+                    <NuxtLink
+                      :to="`/blog/${row.post.slug}`"
+                      class="transition-colors group-hover:text-[var(--reader-accent)] after:absolute after:inset-0 after:rounded-xl after:content-['']"
+                    >
+                      <span class="line-clamp-3">{{ row.post.title }}</span>
+                    </NuxtLink>
+                  </h2>
+                  <PostAssociationButton
+                    v-if="row.post.associatedCount"
+                    :post-id="row.post.id"
+                    :count="row.post.associatedCount"
+                    :title="row.post.title"
+                    class="mt-1 self-start"
+                  />
+                  <NuxtLink
+                    v-if="row.post.matchedHeading"
+                    :to="{ path: `/blog/${row.post.slug}`, hash: `#${row.post.matchedHeading.id}` }"
+                    class="relative z-10 mt-2 break-words text-sm text-[var(--reader-accent)] hover:underline"
+                  >
+                    命中章节 · {{ row.post.matchedHeading.text }}
+                  </NuxtLink>
+                  <div v-if="row.topic || row.post.tags?.length" class="mt-auto pt-4">
+                    <div v-if="row.topic" role="group" aria-label="文章归属" class="card-placement">
+                      <button
+                        type="button"
+                        aria-haspopup="dialog"
+                        class="relative z-10 flex min-h-6 w-full items-baseline gap-1.5 rounded-sm py-0.5 text-left hover:text-[var(--reader-ink)]"
+                        @click="openArticleCatalog(row.post.slug, row.topic.groupKey)"
+                      >
+                        <span class="card-placement-label">专题</span>
+                        <span class="min-w-0 flex-1 truncate font-medium" :title="row.topic.title">{{ row.topic.title }}</span>
+                        <span class="shrink-0 tabular-nums">{{ row.topic.index }}/{{ row.topic.total }}</span>
+                      </button>
+                    </div>
+                    <div v-if="row.post.tags?.length" role="group" aria-label="文章标签" class="tag-text mt-1.5 flex flex-wrap items-center gap-x-2.5 text-[11px] leading-5 text-[var(--reader-muted)]">
+                      <button
+                        v-for="tag in row.post.tags"
+                        :key="tag.id"
+                        type="button"
+                        class="relative z-10 max-w-full truncate transition-colors hover:text-[var(--reader-accent)]"
+                        :class="activeTags.includes(tag.name) && 'font-medium text-[var(--reader-accent)]'"
+                        :aria-pressed="activeTags.includes(tag.name)"
+                        @click="toggleTag(tag.name)"
+                      >
+                        #{{ tag.name }}
+                      </button>
+                    </div>
+                  </div>
+                </li>
+              </ul>
 
-      <p v-else-if="!searching && !searchFailed" class="border-b border-[var(--reader-line)] py-16 text-center text-sm text-[var(--reader-muted)]">
-        {{ error && !query ? '文章暂时无法加载' : query ? '没有找到匹配的文章' : scopedPosts ? '没有符合筛选条件的文章' : '暂无文章' }}
-      </p>
-      <p
-        v-if="query && (searchFailed || (searching && searchPage > 0))"
-        role="status"
-        class="mt-6 text-center text-sm text-[var(--reader-muted)]"
-      >
-        <template v-if="!searchFailed">正在加载更多结果…</template>
-        <template v-else-if="searchPage > 0">后续结果加载失败，向上滚动后再回来重试</template>
-        <template v-else>搜索暂时不可用，请稍后重试</template>
-      </p>
-      <div v-if="query && hasMoreSearchResults && !searching" ref="searchSentinel" class="h-px" aria-hidden="true" />
-    </section>
+              <ArchiveArticleList
+                v-else
+                :rows="section.rows"
+                :show-series-number="showSeriesNumber"
+                :active-tags="activeTags"
+                @toggle-tag="toggleTag"
+              />
+            </div>
+          </section>
+        </div>
+
+        <p v-else-if="!searching && !searchFailed" class="border-b border-[var(--reader-line)] py-16 text-center text-sm text-[var(--reader-muted)]">
+          {{ error && !query ? '文章暂时无法加载' : query ? '没有找到匹配的文章' : scopedPosts ? '没有符合筛选条件的文章' : '暂无文章' }}
+        </p>
+        <p
+          v-if="query && (searchFailed || (searching && searchPage > 0))"
+          role="status"
+          class="mt-6 text-center text-sm text-[var(--reader-muted)]"
+        >
+          <template v-if="!searchFailed">正在加载更多结果…</template>
+          <template v-else-if="searchPage > 0">后续结果加载失败，向上滚动后再回来重试</template>
+          <template v-else>搜索暂时不可用，请稍后重试</template>
+        </p>
+        <div v-if="query && hasMoreSearchResults && !searching" ref="searchSentinel" class="h-px" aria-hidden="true" />
+      </section>
+    </div>
     <SeriesPostOrderDialog
       v-if="editingSeries"
       :series="editingSeries"
@@ -750,7 +774,41 @@ function formatDate(date: string) {
 
 <style scoped>
 .archive-wide {
-  padding-inline: clamp(1.25rem, 4vw, 2.5rem);
+  max-width: 84rem;
+  margin: auto;
+  padding-inline: clamp(1rem, 4vw, 2.5rem);
+}
+.masthead {
+  position: relative;
+  isolation: isolate;
+  padding: 2rem 0 1.5rem;
+  border-bottom: 1px solid var(--reader-line);
+}
+.masthead::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 76%;
+  background: url('/images/archive.webp') right bottom / contain no-repeat;
+  z-index: -1;
+  mask-image: linear-gradient(to right, transparent, black 22%, black 93%, transparent);
+}
+:global(.dark .masthead::before) { filter: invert(.82) hue-rotate(180deg); }
+.archive-search {
+  width: min(100%, 24rem);
+  background: color-mix(in srgb, var(--reader-paper) 65%, var(--reader-surface));
+  box-shadow: 0 2px 6px #40372a08;
+}
+.toolbar { padding-block: .5rem 1rem; border-bottom: 1px solid var(--reader-line); }
+@media (min-width: 1024px) {
+  .archive-layout { display: grid; grid-template-columns: 18rem 1fr; gap: 3rem; margin-top: 1.5rem; }
+}
+@media (max-width: 760px) {
+  .masthead { padding-block: 1.5rem 1rem; }
+  .masthead::before { bottom: 3.8rem; width: 55%; background-size: auto 95%; background-position: 71% bottom; }
+  .toolbar { gap: .4rem; padding-block: .45rem; }
+  .toolbar button { font-size: .8125rem; padding-inline: .3rem; }
+  .toolbar h2 { font-size: .875rem; gap: .25rem; }
 }
 
 .archive-cards {
@@ -820,12 +878,6 @@ function formatDate(date: string) {
 .view-toggle:focus-visible {
   outline: 2px solid var(--reader-accent);
   outline-offset: 2px;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .archive-search {
-    transition: width 320ms cubic-bezier(0.4, 0, 0.3, 1);
-  }
 }
 
 .archive-search:focus-within {

@@ -1,3 +1,4 @@
+import { Access, SeriesAccess, SeriesAccessGuard } from './series-access';
 import { SeriesPostOrderQuery, UpdateSeriesPostOrderDto } from './dto/series-post-order.dto';
 import {
   Controller,
@@ -25,32 +26,34 @@ import { QueryPostDto } from './dto/query-post.dto';
 import { UpdateArchiveSeriesOrderDto } from './dto/update-archive-series-order.dto';
 
 @Controller('posts')
+@UseGuards(SeriesAccessGuard)
 export class PostsController {
   constructor(private readonly postsService: PostsService) {}
 
   @Get()
-  findAll(@Query() query: QueryPostDto) {
-    return this.postsService.findAll(query);
+  findAll(@Access() access: SeriesAccess, @Query() query: QueryPostDto) {
+    return this.postsService.findAll(query, access);
   }
 
   @Get('slug/:slug')
-  findBySlug(@Param('slug') slug: string) {
-    return this.postsService.findBySlug(slug);
+  findBySlug(@Access() access: SeriesAccess, @Param('slug') slug: string) {
+    return this.postsService.findBySlug(slug, access);
   }
 
   @Get('slug/:slug/adjacent')
-  findAdjacentBySlug(@Param('slug') slug: string) {
-    return this.postsService.findAdjacentBySlug(slug);
+  findAdjacentBySlug(@Access() access: SeriesAccess, @Param('slug') slug: string) {
+    return this.postsService.findAdjacentBySlug(slug, access);
   }
 
   @Get('slug/:slug/related')
-  findRelatedBySlug(@Param('slug') slug: string) {
-    return this.postsService.findRelatedBySlug(slug);
+  findRelatedBySlug(@Access() access: SeriesAccess, @Param('slug') slug: string) {
+    return this.postsService.findRelatedBySlug(slug, access);
   }
 
   // 注意：必须放在 @Get(':id') 之前，否则 search 会被当成 id 解析
   @Get('search')
   search(
+    @Access() access: SeriesAccess,
     @Query('q') q: string,
     @Query('limit') limit?: string,
     @Query('postIds') postIds?: string,
@@ -63,7 +66,7 @@ export class PostsController {
     const size = Number(limit);
     const pageNumber = Number(page);
     return this.postsService.searchByQuery(
-      q ?? '',
+      q ?? '', access,
       Number.isSafeInteger(size) && size > 0 ? Math.min(size, 50) : 20,
       scope,
       Number.isSafeInteger(pageNumber) && pageNumber > 0 ? pageNumber : 1,
@@ -80,22 +83,23 @@ export class PostsController {
 
   @Get('series-post-order')
   @Header('Cache-Control', 'no-store')
-  seriesPostOrder(@Query() { series }: SeriesPostOrderQuery) {
-    return this.postsService.getSeriesPostOrder(series);
+  seriesPostOrder(@Access() access: SeriesAccess, @Query() { series }: SeriesPostOrderQuery) {
+    return this.postsService.getSeriesPostOrder(series, access);
   }
 
   @Put('series-post-order')
-  updateSeriesPostOrder(@Req() request: Request, @Body() dto: UpdateSeriesPostOrderDto) {
+  updateSeriesPostOrder(@Access() access: SeriesAccess, @Req() request: Request, @Body() dto: UpdateSeriesPostOrderDto) {
     // MCP 专用凭据只对这个排序接口生效。
     const token = process.env.BLOG_ORDER_TOKEN?.trim();
     if (!token || request.headers.authorization !== `Bearer ${token}`) requireAdminSession(request);
+    dto.postIds.forEach(id => access.check(id));
     return this.postsService.updateSeriesPostOrder(dto);
   }
 
   @Get('archive-series-order')
   @Header('Cache-Control', 'no-store')
-  archiveSeriesOrder() {
-    return this.postsService.getArchiveSeriesOrder();
+  archiveSeriesOrder(@Access() access: SeriesAccess) {
+    return this.postsService.getArchiveSeriesOrder(access);
   }
 
   @Put('archive-series-order')
@@ -112,13 +116,13 @@ export class PostsController {
   }
 
   @Get(':id/associations')
-  associations(@Param('id', ParseIntPipe) id: number) {
-    return this.postsService.findAssociations(id);
+  associations(@Access() access: SeriesAccess, @Param('id', ParseIntPipe) id: number) {
+    return this.postsService.findAssociations(id, access);
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.postsService.findOne(id);
+  findOne(@Access() access: SeriesAccess, @Param('id', ParseIntPipe) id: number) {
+    return this.postsService.findOne(id, access);
   }
 
   @Post()
@@ -128,24 +132,28 @@ export class PostsController {
   }
 
   @Patch(':id')
-  update(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdatePostDto, @Req() request: Request) {
+  update(@Access() access: SeriesAccess, @Param('id', ParseIntPipe) id: number, @Body() dto: UpdatePostDto, @Req() request: Request) {
     if (dto.listed !== undefined || dto.associatedPostIds !== undefined) requireAdminSession(request);
+    access.check(id);
     return this.postsService.update(id, dto);
   }
 
   @Post(':id/refresh-keywords')
-  refreshKeywords(@Param('id', ParseIntPipe) id: number) {
+  refreshKeywords(@Access() access: SeriesAccess, @Param('id', ParseIntPipe) id: number) {
+    access.check(id);
     return this.postsService.refreshKeywords(id);
   }
 
   // 标签由正文自动生成，参数里没有标签字段
   @Post(':id/refresh-tags')
-  refreshTags(@Param('id', ParseIntPipe) id: number) {
+  refreshTags(@Access() access: SeriesAccess, @Param('id', ParseIntPipe) id: number) {
+    access.check(id);
     return this.postsService.refreshTags(id);
   }
 
   // 给存量文章批量补标签（逐篇调用模型，limit 默认 50）
   @Post('backfill-tags')
+  @UseGuards(AdminGuard)
   backfillTags(@Query('limit') limit?: string) {
     return this.postsService.backfillTags(Number(limit) || 50);
   }
@@ -153,19 +161,22 @@ export class PostsController {
   // 重建标签体系：按全部文章重生成词表并逐篇重打标签
   // dryRun=true 只返回模型提议的词表，不写库
   @Post('rebuild-tags')
+  @UseGuards(AdminGuard)
   rebuildTags(@Query('dryRun') dryRun?: string) {
     return this.postsService.rebuildTags(dryRun === 'true' || dryRun === '1');
   }
 
   // 手动复审词表：有变化才全量重打。
   @Post('review-tags')
+  @UseGuards(AdminGuard)
   reviewTags() {
     return this.postsService.reviewVocabulary();
   }
 
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
-  remove(@Param('id', ParseIntPipe) id: number) {
+  remove(@Access() access: SeriesAccess, @Param('id', ParseIntPipe) id: number) {
+    access.check(id);
     return this.postsService.remove(id);
   }
 }

@@ -6,6 +6,11 @@ export function patchArchiveSeriesOrder(prisma: PrismaClient) {
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(72731, 4)`;
     await tx.$executeRaw`
+      CREATE TABLE IF NOT EXISTS "RestrictedSeries" (
+        "series" VARCHAR(160) PRIMARY KEY
+      )
+    `
+    await tx.$executeRaw`
       CREATE TABLE IF NOT EXISTS "SeriesPostOrder" (
         "series" VARCHAR(160) PRIMARY KEY,
         "postIds" INTEGER[] NOT NULL DEFAULT ARRAY[]::INTEGER[],

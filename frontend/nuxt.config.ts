@@ -11,6 +11,11 @@ const legacySiteUrl = 'https://47.116.6.132'
 
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
+  routeRules: {
+    '/': { headers: { 'cache-control': 'private, no-store' } },
+    '/blog/**': { headers: { 'cache-control': 'private, no-store' } },
+    '/admin/**': { headers: { 'cache-control': 'private, no-store' } },
+  },
   compatibilityDate: '2024-11-01',
   devtools: { enabled: false },
 

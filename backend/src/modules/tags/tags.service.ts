@@ -1,3 +1,4 @@
+import type { SeriesAccess } from '../posts/series-access';
 import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateTagDto } from './dto/create-tag.dto';
@@ -7,21 +8,25 @@ import { UpdateTagDto } from './dto/update-tag.dto';
 export class TagsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async findAll() {
+  async findAll(access: SeriesAccess) {
+    const where = { post: access.where };
     return this.prisma.tag.findMany({
+      where: access.hidden.size ? { posts: { some: where } } : {},
       include: {
-        _count: { select: { posts: true } },
+        _count: { select: { posts: { where } } },
       },
       orderBy: { name: 'asc' },
     });
   }
 
-  async findOne(id: number) {
+  async findOne(id: number, access?: SeriesAccess) {
+    const where = { post: access?.where ?? {} };
     const tag = await this.prisma.tag.findUnique({
-      where: { id },
+      where: { id, ...(access?.hidden.size ? { posts: { some: where } } : {}) },
       include: {
-        _count: { select: { posts: true } },
+        _count: { select: { posts: { where } } },
         posts: {
+          where,
           include: { post: { select: { id: true, title: true, slug: true, published: true } } },
         },
       },

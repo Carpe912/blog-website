@@ -1,5 +1,6 @@
+import { Access, SeriesAccess, SeriesAccessGuard } from '../posts/series-access';
 import {
-  Controller,
+  Controller, UseGuards,
   Get,
   Post,
   Patch,
@@ -15,17 +16,18 @@ import { CreateTagDto } from './dto/create-tag.dto';
 import { UpdateTagDto } from './dto/update-tag.dto';
 
 @Controller('tags')
+@UseGuards(SeriesAccessGuard)
 export class TagsController {
   constructor(private readonly tagsService: TagsService) {}
 
   @Get()
-  findAll() {
-    return this.tagsService.findAll();
+  findAll(@Access() access: SeriesAccess) {
+    return this.tagsService.findAll(access);
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.tagsService.findOne(id);
+  findOne(@Access() access: SeriesAccess, @Param('id', ParseIntPipe) id: number) {
+    return this.tagsService.findOne(id, access);
   }
 
   @Post()

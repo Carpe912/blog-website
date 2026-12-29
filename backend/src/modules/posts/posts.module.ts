@@ -1,3 +1,4 @@
+import { SeriesVisibilityController } from './series-visibility.controller';
 import { Module } from '@nestjs/common';
 import { PostsController } from './posts.controller';
 import { PostsService } from './posts.service';
@@ -7,7 +8,7 @@ import { ChapterSearchService } from './chapter-search.service';
 import { PostAnnotationsController } from './post-annotations.controller';
 
 @Module({
-  controllers: [PostsController, PostAnnotationsController],
+  controllers: [SeriesVisibilityController, PostsController, PostAnnotationsController],
   providers: [PostsService, AiService, EmbeddingService, ChapterSearchService],
 })
 export class PostsModule {}

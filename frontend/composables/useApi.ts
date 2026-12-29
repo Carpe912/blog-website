@@ -62,36 +62,64 @@ export function useAdminAuthApi() {
   }
 }
 
+// 在 setup 中捕获会话，SSR 首屏和客户端翻页使用相同的身份。
+function useReaderRequest(token?: () => string | null | undefined) {
+  const session = useCookie<string | null>('admin_token')
+  const baseURL = getBaseUrl()
+  return <T>(path: string, options: RequestInit = {}) =>
+    apiFetch<T>(path, { ...options, headers: adminHeaders(token ? token() : session.value) }, baseURL)
+}
+
+export interface SeriesVisibility {
+  series: string
+  count: number
+  restricted: boolean
+}
+
+export function useSeriesVisibilityApi() {
+  const request = useReaderRequest()
+  return {
+    list: () => request<SeriesVisibility[]>('/series-visibility'),
+    save: (series: string, restricted: boolean) =>
+      request<Pick<SeriesVisibility, 'series' | 'restricted'>>('/series-visibility', {
+        method: 'PUT', body: JSON.stringify({ series, restricted }),
+      }),
+  }
+}
+
 // ---- Posts ----
-export const usePostsApi = (token?: () => string | null | undefined) => ({
-  list: (params?: Record<string, any>) =>
-    apiFetch<any>('/posts?' + new URLSearchParams(params).toString()),
-  get: (id: number) => apiFetch<any>(`/posts/${id}`),
-  search: async (q: string, limit: number, page: number, postIds?: number[], listedOnly = false) => {
-    const params = new URLSearchParams({ q, limit: String(limit), page: String(page) })
-    if (postIds) params.set('postIds', postIds.join(','))
-    if (listedOnly) params.set('listed', 'true')
-    const res = await apiFetch<{ data: ArchivePost[]; meta: { total: number } }>(`/posts/search?${params}`)
-    return { posts: res.data, total: res.meta.total }
-  },
-  getBySlug: (slug: string) => apiFetch<any>(`/posts/slug/${slug}`),
-  getAdjacentBySlug: (slug: string) =>
-    apiFetch<{ prev: { title: string; slug: string } | null; next: { title: string; slug: string } | null }>(
-      `/posts/slug/${slug}/adjacent`
-    ),
-  getRelatedBySlug: (slug: string) =>
-    apiFetch<Array<{ id: number; title: string; slug: string; excerpt?: string; createdAt: string; tags: any[] }>>(
-      `/posts/slug/${slug}/related`
-    ),
-  create: (data: unknown) => apiFetch<any>('/posts', {
-    method: 'POST', body: JSON.stringify(data), headers: adminHeaders(token?.()),
-  }),
-  update: (id: number, data: unknown) =>
-    apiFetch<any>(`/posts/${id}`, {
-      method: 'PATCH', body: JSON.stringify(data), headers: adminHeaders(token?.()),
+export const usePostsApi = (token?: () => string | null | undefined) => {
+  const request = useReaderRequest(token)
+  return {
+    list: (params?: Record<string, any>) =>
+      request<any>('/posts?' + new URLSearchParams(params).toString()),
+    get: (id: number) => request<any>(`/posts/${id}`),
+    search: async (q: string, limit: number, page: number, postIds?: number[], listedOnly = false) => {
+      const params = new URLSearchParams({ q, limit: String(limit), page: String(page) })
+      if (postIds) params.set('postIds', postIds.join(','))
+      if (listedOnly) params.set('listed', 'true')
+      const res = await request<{ data: ArchivePost[]; meta: { total: number } }>(`/posts/search?${params}`)
+      return { posts: res.data, total: res.meta.total }
+    },
+    getBySlug: (slug: string) => request<any>(`/posts/slug/${slug}`),
+    getAdjacentBySlug: (slug: string) =>
+      request<{ prev: { title: string; slug: string } | null; next: { title: string; slug: string } | null }>(
+        `/posts/slug/${slug}/adjacent`
+      ),
+    getRelatedBySlug: (slug: string) =>
+      request<Array<{ id: number; title: string; slug: string; excerpt?: string; createdAt: string; tags: any[] }>>(
+        `/posts/slug/${slug}/related`
+      ),
+    create: (data: unknown) => request<any>('/posts', {
+      method: 'POST', body: JSON.stringify(data),
     }),
-  remove: (id: number) => apiFetch<void>(`/posts/${id}`, { method: 'DELETE' }),
-})
+    update: (id: number, data: unknown) =>
+      request<any>(`/posts/${id}`, {
+        method: 'PATCH', body: JSON.stringify(data),
+      }),
+    remove: (id: number) => request<void>(`/posts/${id}`, { method: 'DELETE' }),
+  }
+}
 
 export function useSeriesPostOrderApi(token: () => string | null | undefined) {
   const baseURL = getBaseUrl()
@@ -99,7 +127,7 @@ export function useSeriesPostOrderApi(token: () => string | null | undefined) {
   return {
     get: (series: string) => apiFetch<SeriesPostOrder & {
       articles: { id: number; title: string; topic: string }[]
-    }>(path + '?' + new URLSearchParams({ series }), {}, baseURL),
+    }>(path + '?' + new URLSearchParams({ series }), { headers: adminHeaders(token()) }, baseURL),
     save: (order: SeriesPostOrder) => apiFetch<SeriesPostOrder>(path, {
       method: 'PUT', body: JSON.stringify(order), headers: adminHeaders(token()),
     }, baseURL),
@@ -110,7 +138,7 @@ export function useArchiveSeriesOrderApi(token: () => string | null | undefined)
   const baseURL = getBaseUrl()
   const path = '/posts/archive-series-order'
   return {
-    get: () => apiFetch<ArchiveSeriesOrder>(path, {}, baseURL),
+    get: () => apiFetch<ArchiveSeriesOrder>(path, { headers: adminHeaders(token()) }, baseURL),
     save: (order: ArchiveSeriesOrder) => apiFetch<ArchiveSeriesOrder>(path, {
       method: 'PUT',
       body: JSON.stringify(order),
@@ -120,25 +148,22 @@ export function useArchiveSeriesOrderApi(token: () => string | null | undefined)
 }
 
 // ---- Tags ----
-export const useTagsApi = () => ({
-  list: () => apiFetch<any[]>('/tags'),
-  get: (id: number) => apiFetch<any>(`/tags/${id}`),
-  create: (data: any) => apiFetch<any>('/tags', { method: 'POST', body: JSON.stringify(data) }),
-  update: (id: number, data: any) =>
-    apiFetch<any>(`/tags/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
-  remove: (id: number) => apiFetch<void>(`/tags/${id}`, { method: 'DELETE' }),
-})
+export const useTagsApi = () => {
+  const request = useReaderRequest()
+  return {
+    list: () => request<any[]>('/tags'),
+    get: (id: number) => request<any>(`/tags/${id}`),
+    create: (data: any) => request<any>('/tags', { method: 'POST', body: JSON.stringify(data) }),
+    update: (id: number, data: any) =>
+      request<any>(`/tags/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    remove: (id: number) => request<void>(`/tags/${id}`, { method: 'DELETE' }),
+  }
+}
 
 export function usePostAssociationsApi(token?: () => string | null | undefined) {
-  const baseURL = getBaseUrl()
-  const adminRequest = <T>(path: string, options?: RequestInit) =>
-    apiFetch<T>(path, {
-      ...options,
-      headers: adminHeaders(token?.()),
-    }, baseURL)
-
+  const adminRequest = useReaderRequest(token)
   return {
-    list: (id: number) => apiFetch<AssociatedPost[]>(`/posts/${id}/associations`, {}, baseURL),
+    list: (id: number) => adminRequest<AssociatedPost[]>(`/posts/${id}/associations`),
     options: () => adminRequest<PostAssociationOption[]>('/posts/association-options'),
     settings: (id: number) =>
       adminRequest<{ listed: boolean; articles: PostAssociationOption[] }>(`/posts/${id}/association-settings`),

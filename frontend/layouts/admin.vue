@@ -1,6 +1,5 @@
 <script setup lang="ts">
 const route = useRoute()
-const router = useRouter()
 const config = useRuntimeConfig()
 
 const navItems = [
@@ -14,6 +13,11 @@ const navItems = [
     label: '文章',
     icon: 'M5 4h14a1 1 0 011 1v14a1 1 0 01-1 1H5a1 1 0 01-1-1V5a1 1 0 011-1zM8 9h8M8 13h8M8 17h5',
   },
+  {
+    to: '/admin/series',
+    label: '系列权限',
+    icon: 'M6 10h12a2 2 0 012 2v8H4v-8a2 2 0 012-2zm2 0V7a4 4 0 018 0v3m-4 4v2',
+  },
 ]
 
 function isActive(path: string) {
@@ -23,7 +27,8 @@ function isActive(path: string) {
 
 function logout() {
   useCookie('admin_token').value = null
-  router.push('/admin/login')
+  clearNuxtData()
+  window.location.replace('/admin/login')
 }
 </script>
 

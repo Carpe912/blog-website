@@ -19,6 +19,10 @@ model Tag {
   posts     PostTag[]
 }
 
+model RestrictedSeries {
+  series String @id @db.VarChar(160)
+}
+
 model ArchiveSeriesOrder {
   id       Int      @id
   keys     String[] @default([])

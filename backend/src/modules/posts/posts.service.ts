@@ -1,3 +1,4 @@
+import type { SeriesAccess } from './series-access';
 import {
   BadRequestException, Injectable, Logger, NotFoundException, ConflictException, OnApplicationBootstrap, OnModuleDestroy,
 } from '@nestjs/common';
@@ -262,12 +263,12 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
       .filter(post => post.memberships.some(entry => entry.series === series));
   }
 
-  async getSeriesPostOrder(series: string) {
+  async getSeriesPostOrder(series: string, access: SeriesAccess) {
     const [posts, saved] = await Promise.all([
       this.seriesPosts(this.prisma, series),
       this.prisma.seriesPostOrder.findUnique({ where: { series } }),
     ]);
-    const group = indexArticleGroups(posts, saved ? [saved] : []).byKey.get(seriesKey(series));
+    const group = indexArticleGroups(posts.filter(post => !access.hidden.has(post.id)), saved ? [saved] : []).byKey.get(seriesKey(series));
     if (!group) throw new NotFoundException('该系列没有公开收录的文章');
     const articles = group.sections.flatMap(section => section.chapters.map(({ post }) => ({
       id: post.id, title: post.title, topic: section.topic,
@@ -293,11 +294,13 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     });
   }
 
-  getArchiveSeriesOrder() {
-    return this.prisma.archiveSeriesOrder.findUniqueOrThrow({
+  async getArchiveSeriesOrder(access: SeriesAccess) {
+    const order = await this.prisma.archiveSeriesOrder.findUniqueOrThrow({
       where: { id: ARCHIVE_SERIES_ORDER_ID },
       select: { keys: true, revision: true },
     });
+    const hidden = new Set([...access.restricted].map(seriesKey));
+    return { ...order, keys: order.keys.filter(key => !hidden.has(key)) };
   }
 
   async updateArchiveSeriesOrder({ keys, revision }: UpdateArchiveSeriesOrderDto) {
@@ -315,11 +318,11 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  async findAll(query: QueryPostDto) {
+  async findAll(query: QueryPostDto, access: SeriesAccess) {
     const { page = 1, limit = 10, search, published, listed } = query;
     const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const where: Prisma.PostWhereInput = access.where;
     if (search) {
       where.OR = [
         { title: { contains: search, mode: 'insensitive' } },
@@ -341,7 +344,7 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
       }),
     ]);
 
-    const data = items.map(item => this.formatPost(item, false));
+    const data = items.map(item => this.formatPost(item, false, access));
     if (published && listed) {
       const groups = new Map<string, Set<number>>();
       for (const post of data) {
@@ -365,22 +368,23 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     };
   }
 
-  async findOne(id: number) {
+  async findOne(id: number, access?: SeriesAccess) {
+    access?.check(id);
     const post = await this.prisma.post.findUnique({
       where: { id },
       select: POST_SELECT,
     });
     if (!post) throw new NotFoundException(`文章 #${id} 不存在`);
-    return this.formatPost(post);
+    return this.formatPost(post, true, access);
   }
 
-  async searchByQuery(rawQuery: string, limit = 12, postIds?: ReadonlySet<number>, page = 1, listedOnly = false) {
+  async searchByQuery(rawQuery: string, access: SeriesAccess, limit = 12, postIds?: ReadonlySet<number>, page = 1, listedOnly = false) {
     const query = normalizeQuery(rawQuery);
     if (!query || postIds?.size === 0) {
       return { data: [], meta: { total: 0, page, limit, query, semantic: false } };
     }
 
-    const corpus = await this.getCorpus();
+    const corpus = (await this.getCorpus()).filter(post => access.visible(post));
     const candidates = corpus.filter(post => (!postIds || postIds.has(post.id)) && (!listedOnly || post.listed));
     const matchesQuery = (value: string) => normalizeSearchText(value).includes(query);
     const isNetworkQuery = NETWORK_QUERIES.has(query);
@@ -428,24 +432,26 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
     return {
       data: ranked.slice(start, start + limit).map(({ post, score, matchedHeading }) => {
         const { aiKeywords, ...rest } = post;
-        return { ...this.formatPost(rest, false), score: Number(score.toFixed(3)), matchedHeading };
+        return { ...this.formatPost(rest, false, access), score: Number(score.toFixed(3)), matchedHeading };
       }),
       meta: { total: ranked.length, page, limit, query, semantic: available },
     };
   }
 
-  async findBySlug(slug: string) {
+  async findBySlug(slug: string, access: SeriesAccess) {
     const post = await this.prisma.post.findUnique({
-      where: { slug },
+      where: { slug, AND: access.where },
       select: POST_SELECT,
     });
     if (!post) throw new NotFoundException(`文章 "${slug}" 不存在`);
-    return this.formatPost(post);
+    return this.formatPost(post, true, access);
   }
 
-  findAssociations(id: number) {
+  findAssociations(id: number, access: SeriesAccess) {
+    access.check(id);
     return this.prisma.post.findMany({
       where: {
+        ...access.where,
         published: true,
         OR: [
           { incomingLinks: { some: { source: { id, published: true } } } },
@@ -824,21 +830,21 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   // ── 上一篇 / 下一篇 ───────────────────────────────────────────────────────
-  async findAdjacentBySlug(slug: string) {
+  async findAdjacentBySlug(slug: string, access: SeriesAccess) {
     const post = await this.prisma.post.findUnique({
-      where: { slug },
+      where: { slug, AND: access.where },
       select: { id: true, createdAt: true },
     });
     if (!post) throw new NotFoundException(`文章 "${slug}" 不存在`);
 
     const [prev, next] = await Promise.all([
       this.prisma.post.findFirst({
-        where: { published: true, listed: true, createdAt: { lt: post.createdAt } },
+        where: { ...access.where, published: true, listed: true, createdAt: { lt: post.createdAt } },
         orderBy: { createdAt: 'desc' },
         select: { title: true, slug: true },
       }),
       this.prisma.post.findFirst({
-        where: { published: true, listed: true, createdAt: { gt: post.createdAt } },
+        where: { ...access.where, published: true, listed: true, createdAt: { gt: post.createdAt } },
         orderBy: { createdAt: 'asc' },
         select: { title: true, slug: true },
       }),
@@ -858,8 +864,8 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
   //   3. 命中词的权重按 IDF 计算 —— 越少见越值钱，
   //      "Agent""Session"这类几乎每篇都有的词几乎不加分
   //   4. 命中太少或过于大众的文章直接丢弃，宁可少显示也不凑数（不再用最新文章兜底）
-  async findRelatedBySlug(slug: string, limit = 3) {
-    const corpus = await this.getCorpus();
+  async findRelatedBySlug(slug: string, access: SeriesAccess, limit = 3) {
+    const corpus = (await this.getCorpus()).filter(post => access.visible(post));
     const current = corpus.find((p) => p.slug === slug);
     if (!current) throw new NotFoundException(`文章 "${slug}" 不存在`);
 
@@ -928,7 +934,7 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
 
     return kept.map((s) => {
       const { content, aiKeywords, ...rest } = s.post as any;
-      return this.formatPost(rest);
+      return this.formatPost(rest, true, access);
     });
   }
 
@@ -1229,7 +1235,7 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   // ── 工具 ─────────────────────────────────────────────────────────────────
-  private formatPost(post: any, withContent = true) {
+  private formatPost(post: any, withContent = true, access?: SeriesAccess) {
     // 中文约 400 字/分钟，最少 1 分钟
     const readingTime = Math.max(1, Math.round((post.content ?? '').length / 400));
     // Prisma 返回的是 PostTag 关联数组，摊平成标签对象
@@ -1237,7 +1243,7 @@ export class PostsService implements OnApplicationBootstrap, OnModuleDestroy {
       ? post.tags.map((item: any) => item.tag).filter(Boolean)
       : [];
     const { outgoingLinks, incomingLinks, ...article } = post;
-    const associatedCount = linkedIds({ outgoingLinks, incomingLinks }).size;
+    const associatedCount = [...linkedIds({ outgoingLinks, incomingLinks })].filter(id => !access?.hidden.has(id)).length;
     if (withContent) return { ...article, tags, readingTime, associatedCount };
     // 列表接口不传正文：单篇几十 KB，全量一百多篇会有 8MB。
     // 有旧文章没录 memberships，用正文头部的目录信息补一次，避免前端丢掉归属。

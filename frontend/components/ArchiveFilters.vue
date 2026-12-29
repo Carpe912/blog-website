@@ -1,115 +1,35 @@
 <script setup lang="ts">
-const props = withDefaults(defineProps<{
-  label: string
-  allLabel: string
+const props = defineProps<{
   options: { value: string; label: string; count: number }[]
   selected: string[]
-  compact?: boolean
-}>(), { compact: true })
-
-const emit = defineEmits<{
-  toggle: [value: string]
-  clear: []
 }>()
 
-const filters = ref<HTMLElement | null>(null)
-const expanded = ref(false)
-const compactCount = ref<number | null>(null)
-const hasMore = computed(() => props.compact && compactCount.value !== null && compactCount.value < props.options.length)
-const selectedValues = computed(() => new Set(props.selected))
-const activeClass = 'font-medium text-[var(--reader-ink)] underline decoration-[var(--reader-accent)] underline-offset-4'
-const inactiveClass = 'text-[var(--reader-muted)] hover:text-[var(--reader-ink)]'
-
-function measureRows() {
-  const element = filters.value
-  if (!props.compact || !element) return
-
-  // 收起时保留各项尺寸，以便视口变化后重新计算换行。
-  const buttons = Array.from(element.children)
-  const toggleWidth = buttons.pop()!.getBoundingClientRect().width
-  const availableWidth = element.getBoundingClientRect().width
-  const gap = Number.parseFloat(getComputedStyle(element).columnGap)
-  const compactOptionWidth = Math.max(0, availableWidth - gap - toggleWidth)
-  let row = 1
-  let rowWidth = 0
-  let lastCompactIndex = 0
-
-  for (const [index, button] of buttons.entries()) {
-    const fullWidth = button.getBoundingClientRect().width
-    const width = index === 0 ? fullWidth : Math.min(fullWidth, compactOptionWidth)
-    if (rowWidth && rowWidth + gap + width > availableWidth) {
-      row += 1
-      rowWidth = 0
-    }
-    if (row > 2) break
-
-    rowWidth += rowWidth ? gap + width : width
-    // 「全部」占第一项。给第二行末尾预留展开按钮的位置。
-    if (row === 1 || rowWidth + gap + toggleWidth <= availableWidth) lastCompactIndex = index
-  }
-
-  compactCount.value = row > 2 ? lastCompactIndex : props.options.length
-}
-
-watch([filters, () => props.compact], ([element, compact], _, onCleanup) => {
-  if (!element || !compact) return
-  measureRows()
-  const observer = new ResizeObserver(measureRows)
-  observer.observe(element)
-  onCleanup(() => observer.disconnect())
-}, { flush: 'post' })
-
-watch(() => [props.options, props.selected], measureRows, { flush: 'post' })
+const emit = defineEmits<{ toggle: [value: string]; clear: [] }>()
+const keyword = ref('')
+const matches = computed(() => {
+  const term = keyword.value.trim().toLowerCase()
+  return props.options.filter(option => option.label.toLowerCase().includes(term))
+})
 </script>
 
 <template>
-  <div
-    ref="filters"
-    role="group"
-    :aria-label="label"
-    class="archive-filters relative flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px] leading-5"
-    :class="compact && compactCount === null && 'max-h-[3.875rem] overflow-clip'"
-  >
-    <button
-      type="button"
-      class="max-w-full truncate py-0.5 transition-colors"
-      :class="selected.length ? inactiveClass : activeClass"
-      :aria-pressed="selected.length === 0"
-      @click="emit('clear')"
-    >
-      {{ allLabel }}
-    </button>
-    <button
-      v-for="(option, index) in options"
-      :key="option.value"
-      type="button"
-      class="py-0.5 transition-colors"
-      :class="[
-        !compact || expanded ? 'max-w-full break-words' : 'max-w-[calc(100%_-_3rem)] truncate',
-        selectedValues.has(option.value) ? activeClass : inactiveClass,
-        compact && !expanded && compactCount !== null && index >= compactCount && 'absolute left-0 top-0 invisible',
-      ]"
-      :aria-pressed="selectedValues.has(option.value)"
-      :title="option.label"
-      @click="emit('toggle', option.value)"
-    >
-      {{ option.label }}<span class="ml-1 text-[11px] tabular-nums opacity-60">{{ option.count }}</span>
-    </button>
-    <button
-      v-if="compact"
-      type="button"
-      class="w-8 shrink-0 whitespace-nowrap py-0.5 text-left text-[var(--reader-accent)] underline-offset-4 hover:underline"
-      :class="!hasMore && 'absolute left-0 top-0 invisible'"
-      :aria-expanded="expanded"
-      @click="expanded = !expanded"
-    >
-      {{ expanded ? '收起' : '展开' }}
-    </button>
+  <div role="group" aria-label="标签筛选" class="mt-3 rounded-lg border border-[var(--reader-line)] p-3 text-sm">
+    <div class="flex items-center gap-3">
+      <input v-model="keyword" type="search" aria-label="查找标签" placeholder="查找标签"
+        class="min-w-0 flex-1 rounded-md bg-[var(--reader-surface)] px-3 py-2">
+      <button :aria-pressed="!selected.length" @click="emit('clear')">全部标签</button>
+    </div>
+    <div class="mt-2 flex max-h-48 flex-wrap gap-x-4 overflow-auto text-[var(--reader-muted)]">
+      <button v-for="option in matches" :key="option.value" class="max-w-full break-words py-2"
+        :aria-pressed="selected.includes(option.value)" @click="emit('toggle', option.value)">
+        {{ option.label }} <small>{{ option.count }}</small>
+      </button>
+      <span v-if="!matches.length" role="status" class="py-2">没有匹配的标签</span>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.archive-filters {
-  font-family: var(--reader-display);
-}
+button:hover, button[aria-pressed=true] { color: var(--reader-accent); }
+button[aria-pressed=true] { text-decoration: underline; text-underline-offset: 4px; }
 </style>

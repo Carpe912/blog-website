@@ -7,9 +7,13 @@ import {
 import { Request } from 'express';
 import { isAdminSession } from '../../modules/auth/admin-session';
 
-export function requireAdminSession(request: Request) {
+export function hasAdminSession(request: Request) {
   const bearer = request.headers.authorization?.match(/^Bearer (.+)$/i)?.[1];
-  if (!isAdminSession(bearer ?? request.cookies?.['admin_token'])) {
+  return isAdminSession(bearer ?? request.cookies?.['admin_token']);
+}
+
+export function requireAdminSession(request: Request) {
+  if (!hasAdminSession(request)) {
     throw new UnauthorizedException('请先登录管理后台');
   }
 }
